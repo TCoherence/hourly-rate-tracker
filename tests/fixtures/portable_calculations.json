@@ -1,0 +1,86 @@
+{
+  "fixture_format": 1,
+  "description": "Fictional inputs for portable local work and paid-leave calculations. All timestamps are UTC; sample streams include both endpoints.",
+  "base_settings": {
+    "timezone": "UTC",
+    "annual_salary": 208800,
+    "theoretical_daily_hours": 8,
+    "workdays": [0, 1, 2, 3, 4],
+    "holiday_calendar": "none",
+    "holiday_overrides": []
+  },
+  "cases": [
+    {
+      "id": "ordinary_eight_hour_day",
+      "period": "today",
+      "now": "2026-11-25T18:00:00Z",
+      "streams": [{"start": "2026-11-25T09:00:00Z", "end": "2026-11-25T17:00:00Z", "step_seconds": 30, "state": "connected"}],
+      "expected": {"work_hours": 8, "paid_leave_hours": 0, "rate_denominator_hours": 8, "income": 800, "theoretical_rate": 100, "actual_rate": 100, "rate_status": "ready"}
+    },
+    {
+      "id": "paid_holiday_without_samples",
+      "period": "today",
+      "now": "2026-11-26T18:00:00Z",
+      "settings": {"holiday_overrides": [{"date": "2026-11-26", "kind": "paid_holiday"}]},
+      "streams": [],
+      "expected": {"work_hours": 0, "paid_leave_hours": 8, "rate_denominator_hours": 8, "income": 800, "theoretical_rate": 100, "actual_rate": 100, "rate_status": "ready", "recorded_days": 0},
+      "expected_today": {"day_kind": "paid_holiday", "status": "unknown"}
+    },
+    {
+      "id": "paid_holiday_two_hours_worked",
+      "period": "today",
+      "now": "2026-11-26T18:00:00Z",
+      "settings": {"holiday_overrides": [{"date": "2026-11-26", "kind": "paid_holiday"}]},
+      "streams": [{"start": "2026-11-26T09:00:00Z", "end": "2026-11-26T11:00:00Z", "step_seconds": 30, "state": "connected"}],
+      "expected": {"work_hours": 2, "paid_leave_hours": 6, "rate_denominator_hours": 8, "income": 800, "theoretical_rate": 100, "actual_rate": 100, "rate_status": "ready"}
+    },
+    {
+      "id": "paid_holiday_twelve_hours_worked",
+      "period": "today",
+      "now": "2026-11-26T21:00:00Z",
+      "settings": {"holiday_overrides": [{"date": "2026-11-26", "kind": "paid_holiday"}]},
+      "streams": [{"start": "2026-11-26T08:00:00Z", "end": "2026-11-26T20:00:00Z", "step_seconds": 30, "state": "connected"}],
+      "expected": {"work_hours": 12, "paid_leave_hours": 0, "rate_denominator_hours": 12, "income": 800, "theoretical_rate": 100, "actual_rate": 66.66666666666667, "rate_status": "ready"}
+    },
+    {
+      "id": "short_week_with_paid_holiday",
+      "period": "week",
+      "now": "2026-11-29T23:00:00Z",
+      "settings": {"holiday_overrides": [{"date": "2026-11-26", "kind": "paid_holiday"}]},
+      "streams": [
+        {"start": "2026-11-23T09:00:00Z", "end": "2026-11-23T17:00:00Z", "step_seconds": 30, "state": "connected"},
+        {"start": "2026-11-24T09:00:00Z", "end": "2026-11-24T17:00:00Z", "step_seconds": 30, "state": "connected"},
+        {"start": "2026-11-25T09:00:00Z", "end": "2026-11-25T17:00:00Z", "step_seconds": 30, "state": "connected"},
+        {"start": "2026-11-27T09:00:00Z", "end": "2026-11-27T17:00:00Z", "step_seconds": 30, "state": "connected"}
+      ],
+      "expected": {"work_hours": 32, "paid_leave_hours": 8, "rate_denominator_hours": 40, "income": 4000, "theoretical_rate": 100, "actual_rate": 100, "rate_status": "ready"}
+    },
+    {
+      "id": "weekend_work_adds_time_but_no_daily_income",
+      "period": "week",
+      "now": "2026-11-29T23:00:00Z",
+      "streams": [
+        {"start": "2026-11-23T09:00:00Z", "end": "2026-11-23T17:00:00Z", "step_seconds": 30, "state": "connected"},
+        {"start": "2026-11-28T09:00:00Z", "end": "2026-11-28T13:00:00Z", "step_seconds": 30, "state": "connected"}
+      ],
+      "expected": {"work_hours": 12, "paid_leave_hours": 0, "rate_denominator_hours": 12, "income": 800, "theoretical_rate": 100, "actual_rate": 66.66666666666667, "rate_status": "ready"}
+    },
+    {
+      "id": "personal_override_restores_federal_holiday_as_workday",
+      "period": "today",
+      "now": "2026-11-26T18:00:00Z",
+      "settings": {"holiday_calendar": "us_federal", "holiday_overrides": [{"date": "2026-11-26", "kind": "workday"}]},
+      "streams": [{"start": "2026-11-26T09:00:00Z", "end": "2026-11-26T17:00:00Z", "step_seconds": 30, "state": "connected"}],
+      "expected": {"work_hours": 8, "paid_leave_hours": 0, "rate_denominator_hours": 8, "income": 800, "theoretical_rate": 100, "actual_rate": 100, "rate_status": "ready"},
+      "expected_today": {"day_kind": "workday"}
+    },
+    {
+      "id": "long_sampling_gap_is_unknown",
+      "period": "today",
+      "now": "2026-11-25T18:00:00Z",
+      "streams": [{"start": "2026-11-25T09:00:00Z", "end": "2026-11-25T10:00:00Z", "step_seconds": 3600, "state": "connected"}],
+      "expected": {"work_hours": 0, "paid_leave_hours": 0, "rate_denominator_hours": 0, "income": 0, "theoretical_rate": 100, "actual_rate": null, "rate_status": "no_work", "recorded_days": 0},
+      "expected_today": {"day_kind": "workday", "status": "unknown"}
+    }
+  ]
+}

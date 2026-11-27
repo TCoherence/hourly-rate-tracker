@@ -8,7 +8,7 @@ In the age of AI, are we working less, or fitting more work into the same hours?
 
 Turn “I think I've been a bit busy” into numbers you can inspect for yourself. Whether you make a cup of coffee afterwards is entirely up to you. ☕
 
-> A local-first macOS side project, currently launched by a script and viewed in a browser—not a packaged Mac app. Demo data is separate from your records. **VPN connection is only a signal:** connected does not necessarily mean working, and disconnected does not necessarily mean resting.
+> A local-first macOS side project, primarily launched by a script and viewed in a browser. A menu-bar and floating-pet [Mac app preview](macos/README.md) is available for development, but is not a finished release. Demo data is separate from your records. **VPN connection is only a signal:** connected does not necessarily mean working, and disconnected does not necessarily mean resting.
 
 ## Take a look
 
@@ -38,7 +38,8 @@ You can optionally enable launch at macOS login in Settings. Browser authorizati
 
 - **A timeline.** The app observes the local VPN connection state. Failed checks and unconfirmed sampling gaps remain unknown; they are not guessed to be work or rest.
 - **A work-history calendar.** Inspect sources, add or correct entries, split a work period, or merge adjacent periods. Merging across a gap prompts before the extra time is counted. An interval being automatically tracked is protected while active.
-- **Two hourly rates.** The theoretical rate uses annual salary and theoretical working time. The actual rate divides the income allocated to the selected period by recorded work hours. For an individual day with less than one hour of work, the rate uses a one-hour minimum without altering the recorded time; weekly and monthly calculations use actual total hours. Today, this week and this month can be compared with the preceding complete period. Salary changes are applied by effective date.
+- **Two hourly rates.** The theoretical rate uses annual salary and annual paid hours. The actual rate divides allocated income by recorded work hours plus paid-leave credit. A single day without paid-leave credit and below one hour uses a one-hour minimum without changing the record; weekly and monthly totals are not rounded. Today, this week and this month can be compared with the preceding complete period. Salary changes are applied by effective date.
+- **Work calendar.** Choose the US federal holiday preset and adjust individual dates as paid leave or working days. On paid holidays, recorded work counts first and paid leave fills only the remainder up to standard daily hours. For an 8-hour standard day, 6.9 recorded hours add 1.1 paid-leave hours; 12 recorded hours add none. Missing records can overstate the estimated credit. Holidays do not stop VPN tracking.
 - **Charts.** Explore daily work hours, hourly-rate trends and a heatmap focused on recent months. Light, dark and system themes are available.
 - **Display privacy controls.** Hide salary, rates, amounts and percentages independently from work hours and specific times. Dates, trends and calendar colors remain visible. These controls affect the current browser's display, not the stored data or exports.
 - **Local backups.** Export a SQLite snapshot for backup and restore, readable JSON, or daily summary CSV.
