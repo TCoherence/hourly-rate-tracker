@@ -162,7 +162,7 @@
           <div><span>当日实际时薪</span><strong id="trend-rate">—</strong></div>
           <p id="trend-day-note">正在读取每日记录…</p>
         </div>
-        <p class="panel-footnote">实际时薪按当天固定日薪 ÷ 当天工时计算；有工时但不足 1 小时时按 1 小时估算，不改变记录的工时。非理论工作日不分配额外收入，有工时的单日实际时薪为 0；整周按总收入 ÷ 真实总工时计算。今日与记录不完整的日期会随补充记录变化；零工时或缺少薪资时，时薪留空。</p>
+          <p class="panel-footnote" data-i18n-zh="带薪假日先计已记录工时，不足每日标准工时的部分才用带薪假补足；周月汇总也遵循此规则。例如标准 8 小时，工作 6.9 小时则补 1.1 小时，工作 12 小时则不补。工作占用只显示实际工时；缺少记录时补足可能偏多。无可计算工时或缺少薪资时，时薪留空。" data-i18n-en="On paid holidays, recorded work counts first and paid leave fills only the remainder up to standard daily hours; weekly and monthly totals follow the same rule. For an 8-hour standard day, 6.9 recorded hours add 1.1 paid-leave hours; 12 recorded hours add none. Work time shows actual hours only. Missing records can overstate the credit. Rates are blank without calculable hours or salary.">带薪假日先计已记录工时，不足每日标准工时的部分才用带薪假补足；周月汇总也遵循此规则。例如标准 8 小时，工作 6.9 小时则补 1.1 小时，工作 12 小时则不补。工作占用只显示实际工时；缺少记录时补足可能偏多。无可计算工时或缺少薪资时，时薪留空。</p>
       </section>
 
       <section class="panel heatmap-panel" aria-labelledby="heatmap-title">
@@ -205,7 +205,7 @@
           <div class="export-actions" role="group" aria-label="导出本机数据"><button id="export-sqlite" class="secondary-button" type="button">导出 SQLite 备份</button><button id="export-json" class="secondary-button" type="button">导出 JSON</button><button id="export-csv" class="secondary-button" type="button">导出每日 CSV</button></div>
           <p class="field-hint">SQLite 和 JSON 含薪资、设置及原始记录，可用于恢复；CSV 是每日统计。请妥善保存导出文件。</p>
           <details class="restore-details"><summary>从备份恢复</summary><p class="field-hint">恢复会替换本机记录，并先保存当前数据的回滚备份；恢复后需要重新启用采集。CSV 仅用于查看，不能用于恢复。</p><label>选择 JSON 或 SQLite 备份<input id="restore-file" type="file" accept=".json,.sqlite3,.sqlite,.db,application/json,application/vnd.sqlite3"></label><button id="restore-json" class="secondary-button" type="button">检查并恢复</button><p id="restore-status" class="field-hint" role="status"></p></details>
-          <details class="storage-details"><summary>查看保存位置与计算口径</summary><p id="storage-path"></p><p>理论时薪 = 当前生效年薪 ÷ 本年理论工作日数 ÷ 理论每日工时。理论每日工时默认 8 小时，仅用于理论时薪。</p><p>实际时薪 = 已记录日期的固定日薪累计收入 ÷ 同期工作小时（VPN 与手动记录合计），不限制开始或结束时间。理论工作日以外的日期（如周末）只累计工时，不增加固定收入，因此周末加班会降低整周实际时薪。</p><p>按整日收入估算，今日随工时更新，缺失记录可能偏高；零工时或相关日期缺少薪资时显示「—」。薪资按生效日期计算，修改后重新计算对应时段，理论工作日设置应用于全部历史记录。第一版专注 Mac 本机记录与查看；手机导入查看留待后续，目前不提供。</p><p>手动记录会注明来源。每日总时长替代过去一天的汇总工时；补充时段与 VPN 记录合并，修正时段替代所选范围的统计。修正今天时，截止时间之后继续自动记录。原始 VPN 记录保留，撤销修正可恢复。</p></details>
+          <details class="storage-details"><summary>查看保存位置与计算口径</summary><p id="storage-path"></p><p data-i18n-zh="理论时薪 = 当前生效年薪 ÷ 本年付薪日数 ÷ 每日标准工时。付薪日包含工作日和带薪假日；每日标准工时默认 8 小时。" data-i18n-en="Theoretical rate = current annual salary ÷ paid days this year ÷ standard hours per day. Paid days include workdays and paid holidays; standard hours default to eight.">理论时薪 = 当前生效年薪 ÷ 本年付薪日数 ÷ 每日标准工时。付薪日包含工作日和带薪假日；每日标准工时默认 8 小时。</p><p data-i18n-zh="实际时薪 = 所选时段收入 ÷（实际工作小时 + 带薪假日折算小时）。工作占用只显示实际工时；非付薪日工作只增加工时，不增加固定收入。" data-i18n-en="Effective rate = period income ÷ (actual work hours + credited paid-leave hours). Work time shows actual hours only; work on unpaid days adds hours but no fixed income.">实际时薪 = 所选时段收入 ÷（实际工作小时 + 带薪假日折算小时）。工作占用只显示实际工时；非付薪日工作只增加工时，不增加固定收入。</p><p data-i18n-zh="薪资按生效日期计算。修改工作日历会重新计算历史，原始工时记录不会改变。" data-i18n-en="Salary follows its effective date. Changing the work calendar recalculates history without changing raw work records.">薪资按生效日期计算。修改工作日历会重新计算历史，原始工时记录不会改变。</p><p>手动记录会注明来源。每日总时长替代过去一天的汇总工时；补充时段与 VPN 记录合并，修正时段替代所选范围的统计。修正今天时，截止时间之后继续自动记录。原始 VPN 记录保留，撤销修正可恢复。</p></details>
         </aside>
       </div>
       <footer class="page-footer"><span>时间有边界，数据也有。</span><span>LOCAL FIRST <span class="footer-dot">·</span> MVP 01</span></footer>
@@ -228,14 +228,30 @@
         <p class="field-hint">每条年薪从所设时区的生效日期起，持续到下一条生效日期。所有时段使用同一币种，不做汇率换算；保存后会重新计算相关历史统计。</p>
         </div>
         <div class="privacy-time-field"><label>理论每日工时（小时）<input name="theoretical_daily_hours" type="number" min="0.25" max="24" step="0.25" value="8" required aria-describedby="theoretical-hours-hint"></label>
-        <p id="theoretical-hours-hint" class="field-hint">默认每天 8 小时，仅用于计算理论时薪。实际工时按记录与暂停规则计算，不受固定上下班时间限制。</p></div>
+        <p id="theoretical-hours-hint" class="field-hint" data-i18n-zh="默认每天 8 小时，用于理论时薪和带薪假日折算；实际工时仍按记录与暂停规则计算。" data-i18n-en="Defaults to 8 hours for the theoretical rate and paid-leave credit; actual work hours still follow your records and pause rules.">默认每天 8 小时，用于理论时薪和带薪假日折算；实际工时仍按记录与暂停规则计算。</p></div>
         <label>时区<input name="timezone" type="text" required placeholder="America/Los_Angeles" autocomplete="off" spellcheck="false"></label>
         <p class="field-hint">新安装自动识别系统时区，无法识别时使用 UTC。修改时区会重新划分历史日期。</p>
         <span class="field-label">理论工作日</span>
         <div class="workdays">
           <label><input type="checkbox" name="workday" value="0"><span>一</span></label><label><input type="checkbox" name="workday" value="1"><span>二</span></label><label><input type="checkbox" name="workday" value="2"><span>三</span></label><label><input type="checkbox" name="workday" value="3"><span>四</span></label><label><input type="checkbox" name="workday" value="4"><span>五</span></label><label><input type="checkbox" name="workday" value="5"><span>六</span></label><label><input type="checkbox" name="workday" value="6"><span>日</span></label>
         </div>
-        <p class="field-hint">以每年实际日历中的理论工作日分配固定日薪；未勾选的日期（如周末）只累计 VPN 工时，不增加固定收入。暂不单独扣除节假日。</p>
+        <p class="field-hint" data-i18n-zh="未勾选的日期（如周末）只累计实际工时；节假日可在下方日历中调整。" data-i18n-en="Unchecked days, such as weekends, count actual work only. Adjust holidays in the calendar below.">未勾选的日期（如周末）只累计实际工时；节假日可在下方日历中调整。</p>
+        <div class="holiday-settings">
+          <label><span data-i18n-zh="基础节假日日历" data-i18n-en="Holiday calendar">基础节假日日历</span><select name="holiday_calendar"><option value="none" data-i18n-zh="不使用预设" data-i18n-en="No preset">不使用预设</option><option value="us_federal" data-i18n-zh="美国联邦节假日" data-i18n-en="U.S. federal holidays">美国联邦节假日</option></select></label>
+          <p id="holiday-unavailable" class="field-hint" role="status" hidden data-i18n-zh="后台服务尚未加载节假日功能。请重新启动应用后再设置；其他设置仍可正常保存。" data-i18n-en="The background service has not loaded holiday support yet. Restart the app to configure holidays; other settings can still be saved.">后台服务尚未加载节假日功能。请重新启动应用后再设置；其他设置仍可正常保存。</p>
+          <p class="field-hint" data-i18n-zh="美国预设按 1971 年起的联邦观察日规则计算，仅作参考；可按公司安排调整。假日不会阻止实际工时记录。" data-i18n-en="The U.S. preset uses federal observed-holiday rules from 1971 onward. Adjust dates for your workplace; holidays do not stop actual time tracking.">美国预设按 1971 年起的联邦观察日规则计算，仅作参考；可按公司安排调整。假日不会阻止实际工时记录。</p>
+          <input type="hidden" name="holiday_overrides_json" value="[]">
+          <details id="holiday-calendar-panel" class="holiday-calendar-panel">
+            <summary data-i18n-zh="管理工作日历" data-i18n-en="Manage work calendar">管理工作日历</summary>
+            <div class="holiday-calendar-heading"><button id="holiday-prev-month" type="button" class="secondary-button" aria-label="上个月" data-i18n-aria-label="上个月">‹</button><h3 id="holiday-month-label" aria-live="polite"></h3><button id="holiday-next-month" type="button" class="secondary-button" aria-label="下个月" data-i18n-aria-label="下个月">›</button></div>
+            <div class="holiday-weekdays" aria-hidden="true"><span data-i18n-zh="一" data-i18n-en="M">一</span><span data-i18n-zh="二" data-i18n-en="T">二</span><span data-i18n-zh="三" data-i18n-en="W">三</span><span data-i18n-zh="四" data-i18n-en="T">四</span><span data-i18n-zh="五" data-i18n-en="F">五</span><span data-i18n-zh="六" data-i18n-en="S">六</span><span data-i18n-zh="日" data-i18n-en="S">日</span></div>
+            <div id="holiday-calendar-days" class="holiday-calendar-days" role="group" aria-labelledby="holiday-month-label"></div>
+            <p id="holiday-selected-label" class="holiday-selected-label" aria-live="polite"></p>
+            <div class="holiday-actions"><button id="holiday-mark-paid" class="secondary-button" type="button" data-i18n-zh="设为带薪假日" data-i18n-en="Mark paid holiday">设为带薪假日</button><button id="holiday-mark-workday" class="secondary-button" type="button" data-i18n-zh="设为工作日" data-i18n-en="Mark workday">设为工作日</button><button id="holiday-reset" class="secondary-button" type="button" data-i18n-zh="恢复预设" data-i18n-en="Restore default">恢复预设</button></div>
+            <p id="holiday-calendar-status" class="field-hint" role="status"></p>
+            <p class="field-hint" data-i18n-zh="更改随设置一起保存并应用于全部历史；不会自动识别入职或离职日期，原始工时记录不会改变。" data-i18n-en="Changes apply to all history and do not automatically infer employment start or end dates. Raw work records remain unchanged.">更改随设置一起保存并应用于全部历史；不会自动识别入职或离职日期，原始工时记录不会改变。</p>
+          </details>
+        </div>
       </fieldset>
       <fieldset><legend>公司 VPN</legend>
         <label>连接状态来源<select name="provider"><option value="" disabled hidden>无法识别的来源</option><option value="disabled">尚未配置</option><option value="script">本机状态脚本</option><option value="verified_system">需两态核对的系统 VPN</option><option value="system">macOS 系统 VPN</option><option value="cisco">Cisco Secure Client / AnyConnect</option></select></label>
@@ -302,7 +318,7 @@
           <div class="manual-weekdays" aria-hidden="true"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
           <div id="manual-calendar-days" class="manual-calendar-days" role="group" aria-labelledby="manual-month-label"></div>
           <div class="heatmap-legend" aria-label="工时颜色与热力图一致：由少到多，斜纹表示未知"><span>少</span><i class="level-0"></i><i class="level-1"></i><i class="level-2"></i><i class="level-3"></i><i class="level-4"></i><span>多</span><span class="legend-divider"></span><i class="unknown-swatch"></i><span>未知</span></div>
-          <div class="manual-calendar-footer"><span><i></i> 已有手动记录</span><button id="manual-today" type="button" class="secondary-button">回到今天</button></div>
+          <div class="manual-calendar-footer"><span><i></i> 已有手动记录 <span data-i18n-zh=" · ✦ 带薪假日" data-i18n-en=" · ✦ Paid holiday"> · ✦ 带薪假日</span></span><button id="manual-today" type="button" class="secondary-button">回到今天</button></div>
           <label class="manual-date-jump">跳转到日期<input name="date" type="date" required></label>
         </section>
         <section class="manual-editor" aria-labelledby="manual-selected-label">

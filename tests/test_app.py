@@ -674,6 +674,17 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(self.app.store.sync_status(), before_status)
         self.assertEqual(self.app.store.published_samples(), before_rows)
 
+    def test_demo_summary_does_not_reveal_personal_holidays(self):
+        today = datetime.fromtimestamp(FIXED_NOW, timezone.utc).date().isoformat()
+        self.app.store.save_settings({"timezone": "UTC"})
+        with patch("app.time.time", return_value=FIXED_NOW):
+            baseline = self.app.dashboard("today", demo=True)["summary"]
+            self.app.store.save_settings({"holiday_calendar": "us_federal", "holiday_overrides": [
+                {"date": today, "kind": "paid_holiday"}]})
+            demo = self.app.dashboard("today", demo=True)["summary"]
+        self.assertEqual(demo, baseline)
+        self.assertEqual(demo["paid_leave_hours"], 0)
+
     def test_stale_collector_is_unknown_without_extrapolated_hours(self):
         self.app.store.save_settings({"provider": "cisco", "tracking_enabled": True})
         self.app.state = "connected"

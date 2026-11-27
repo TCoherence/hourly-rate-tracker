@@ -8,11 +8,56 @@
   function supportedSettingsProvider(provider) {
     return ["disabled", "script", "verified_system", "system", "cisco"].includes(provider);
   }
+  function supportsHolidayCalendar(settings) {
+    return !!settings && typeof settings.holiday_calendar === "string" && Array.isArray(settings.holiday_overrides);
+  }
+  function configureHolidayControls(settings, calendarSelect, panel, notice) {
+    const supported = supportsHolidayCalendar(settings);
+    calendarSelect.disabled = !supported;
+    panel.hidden = !supported;
+    notice.hidden = supported;
+    return supported;
+  }
+  function addHolidaySettings(payload, supported, calendar, overrides) {
+    if (supported) {
+      payload.holiday_calendar = calendar;
+      payload.holiday_overrides = overrides;
+    }
+    return payload;
+  }
+  function holidayOverride(overrides, date, kind) {
+    const next = overrides.filter(function (entry) { return entry.date !== date; });
+    if (kind === "paid_holiday" || kind === "workday") next.push({ date: date, kind: kind });
+    return next.sort(function (a, b) { return a.date.localeCompare(b.date); });
+  }
+  function holidayMonthDays(month) {
+    const match = /^(\d{4})-(\d{2})$/.exec(month);
+    if (!match) return [];
+    const year = Number(match[1]), index = Number(match[2]) - 1;
+    if (year < 1 || year > 9999 || index < 0 || index > 11) return [];
+    const first = new Date(0); first.setUTCFullYear(year, index, 1); first.setUTCHours(12, 0, 0, 0);
+    const end = new Date(first); end.setUTCMonth(index + 1, 0);
+    const offset = (first.getUTCDay() + 6) % 7;
+    return Array.from({ length: 42 }, function (_, i) {
+      const day = i - offset + 1;
+      return day > 0 && day <= end.getUTCDate() ? month + "-" + String(day).padStart(2, "0") : null;
+    });
+  }
+  function trendHasRecord(day) {
+    return day.status !== "future" && (day.status !== "unknown" || !!day.manual_kind || Number(day.sleep_estimated_hours) > 0);
+  }
+  function trendValue(day, field) {
+    const value = day[field];
+    const paidHolidayRate = field === "actual_rate" && day.status !== "future" && day.day_kind === "paid_holiday" && day.rate_status === "ready";
+    return (trendHasRecord(day) || paidHolidayRate) && value !== null && value !== undefined && Number.isFinite(Number(value)) ? Number(value) : null;
+  }
   function captureSettingsDraft(form, salaryHistory) {
     const draft = {};
     settingsValueFields.forEach(function (key) { draft[key] = form.elements[key].value; });
     settingsCheckedFields.forEach(function (key) { draft[key] = form.elements[key].checked; });
     draft.workdays = Array.from(form.querySelectorAll('input[name="workday"]')).map(function (input) { return input.checked; });
+    if (form.elements.holiday_calendar) draft.holiday_calendar = form.elements.holiday_calendar.value;
+    if (form.elements.holiday_overrides_json) draft.holiday_overrides_json = form.elements.holiday_overrides_json.value;
     draft.salary_history = Array.from(salaryHistory.children).map(function (row) {
       return [row.querySelector(".salary-effective-date").value, row.querySelector(".salary-period-amount").value];
     });
@@ -25,12 +70,25 @@
     return baseline;
   }
   if (typeof module === "object" && module.exports) {
-    module.exports = { captureSettingsDraft: captureSettingsDraft, savedSettingsBaseline: savedSettingsBaseline, supportedSettingsProvider: supportedSettingsProvider };
+    module.exports = { captureSettingsDraft: captureSettingsDraft, savedSettingsBaseline: savedSettingsBaseline, supportedSettingsProvider: supportedSettingsProvider, supportsHolidayCalendar: supportsHolidayCalendar, configureHolidayControls: configureHolidayControls, addHolidaySettings: addHolidaySettings, holidayOverride: holidayOverride, holidayMonthDays: holidayMonthDays, trendValue: trendValue };
     return;
   }
   const $ = function (id) { return document.getElementById(id); };
   const t = function (source, args) { return source == null ? source : window.hourlyI18n ? window.hourlyI18n.t(source, args) : source; };
   const locale = function () { return window.hourlyI18n && window.hourlyI18n.language() === "en" ? "en-US" : "zh-CN"; };
+  if (window.hourlyI18n) window.hourlyI18n.register({
+    "上个月":"Previous month", "下个月":"Next month",
+    "带薪假日":"Paid holiday", "工作日":"Workday", "休息日":"Day off", "个人调整":"Custom override", "预设":"Preset",
+    "正在读取节假日预设…":"Loading holiday preset…", "预设暂时无法读取；个人调整仍可保存。":"Could not load the preset; custom adjustments can still be saved.",
+    "选择日期后调整；设置会重新计算历史。":"Select a date to adjust it; saving recalculates history.",
+    "收入 ÷（实际工时 + 带薪假折算工时）":"Income ÷ (actual work + credited paid leave)",
+    "含带薪假折算工时":"Includes credited paid-leave hours", "带薪假日；实际工时记录未知":"Paid holiday; actual work time is unknown",
+    "带薪假先计已记录工时，不足标准工时的部分再补足；记录不完整时补足可能偏多。":"On paid holidays, recorded work is counted first and paid leave fills the remainder up to standard hours. Missing records can overstate the credit.",
+    "当前生效年薪 ÷ 本年付薪日标准工时":"Current annual salary ÷ standard hours on paid days this year",
+    "元旦":"New Year's Day", "马丁·路德·金纪念日":"Martin Luther King Jr. Day", "华盛顿诞辰":"Washington's Birthday",
+    "阵亡将士纪念日":"Memorial Day", "六月节":"Juneteenth", "独立日":"Independence Day", "劳动节":"Labor Day",
+    "哥伦布日":"Columbus Day", "退伍军人节":"Veterans Day", "感恩节":"Thanksgiving", "圣诞节":"Christmas Day"
+  });
   const query = new URLSearchParams(window.location.search);
   const hash = new URLSearchParams(window.location.hash.slice(1));
   let pairToken = hash.get("pair") || "";
@@ -416,14 +474,16 @@
       rateChange.textContent = (positive ? t("↑ 高 ") : t("↓ 低 ")) + number(Math.abs(s.delta_percent)) + "%";
       rateChange.classList.toggle("positive", positive);
     }
-    $("actual-note").textContent = s.rate_floor_applied && !hideTime() ? t("固定日薪 ÷ 1 小时") : t("所选时段收入 ÷ 总工时");
+    const creditedLeave = Number(s.paid_leave_hours || 0);
+    const hasPaidHoliday = (s.period_days || []).some(function (day) { return day.day_kind === "paid_holiday" && day.status !== "future"; });
+    $("actual-note").textContent = creditedLeave > 0 ? t("收入 ÷（实际工时 + 带薪假折算工时）") : s.rate_floor_applied && !hideTime() ? t("固定日薪 ÷ 1 小时") : t("所选时段收入 ÷ 总工时");
     const manualDays = Number(s.manual_days || 0);
     const estimatedHours = Number(s.estimated_hours || 0);
     const sleepEstimatedHours = Number(s.sleep_estimated_hours || 0);
     $("actual-source").textContent = manualDays > 0 ? t("含手动记录") : sleepEstimatedHours > 0 ? t("含睡眠估算") : t("VPN 口径");
-    $("actual-estimate-note").textContent = isPrivate() ? t("具体数字已隐藏；记录与计算不受影响。") : (s.rate_floor_applied ? t("工时不足 1 小时，时薪按 1 小时估算；真实工时保持不变。") : "") + t("按整日收入估算，今日随工时更新，缺失记录可能偏高。") + (manualDays > 0 ? t(" 含 ") + number(manualDays, 0) + t(" 天手动记录") + (estimatedHours > 0 ? t("，其中 ") + number(estimatedHours) + t(" 小时为人工估算") : "") + "。" : "") + (sleepEstimatedHours > 0 ? t(" 含睡眠估算 ") + number(sleepEstimatedHours, 2) + t(" 小时。") : "");
-    $("actual-estimate-note").hidden = Number(s.work_hours) <= 0 && manualDays <= 0;
-    $("theory-note").textContent = t("当前生效年薪 ÷ 本年理论工时");
+    $("actual-estimate-note").textContent = isPrivate() ? t("具体数字已隐藏；记录与计算不受影响。") : (s.rate_floor_applied ? t("工时不足 1 小时，时薪按 1 小时估算；真实工时保持不变。") : "") + t("按整日收入估算，今日随工时更新，缺失记录可能偏高。") + (creditedLeave > 0 ? " " + t("含带薪假折算工时") + " " + number(creditedLeave, 2) + t(" 小时") + "。" : "") + (hasPaidHoliday ? " " + t("带薪假先计已记录工时，不足标准工时的部分再补足；记录不完整时补足可能偏多。") : "") + (manualDays > 0 ? t(" 含 ") + number(manualDays, 0) + t(" 天手动记录") + (estimatedHours > 0 ? t("，其中 ") + number(estimatedHours) + t(" 小时为人工估算") : "") + "。" : "") + (sleepEstimatedHours > 0 ? t(" 含睡眠估算 ") + number(sleepEstimatedHours, 2) + t(" 小时。") : "");
+    $("actual-estimate-note").hidden = Number(s.work_hours) <= 0 && manualDays <= 0 && creditedLeave <= 0 && !hasPaidHoliday;
+    $("theory-note").textContent = t("当前生效年薪 ÷ 本年付薪日标准工时");
     renderPeriodComparison(s, currency);
     renderNotice();
     renderScreenAlerts();
@@ -439,7 +499,10 @@
   function dayDescription(day) {
     const date = day.date.replaceAll("-", "/");
     if (day.status === "future") return date + t(" · 尚未发生");
-    if (day.status === "unknown" && !day.manual_kind && !(Number(day.sleep_estimated_hours) > 0)) return date + t(" · 缺少记录，无法判断是否工作");
+    if (day.status === "unknown" && !day.manual_kind && !(Number(day.sleep_estimated_hours) > 0)) {
+      if (day.day_kind === "paid_holiday") return date + " · " + t("带薪假日；实际工时记录未知") + t(" · 实际时薪 ") + (hideNumbers() ? MASKED : money(day.actual_rate)) + " " + data.settings.currency + t("/小时");
+      return date + t(" · 缺少记录，无法判断是否工作");
+    }
     const currency = data.settings.currency;
     const source = day.source === "manual_estimate" ? t("手动估算工时") : day.source === "manual" ? t("工时（含手动记录）") : Number(day.sleep_estimated_hours) > 0 ? t("合计工时") : t("VPN 工时");
     return date + " · " + source + " " + (hideTime() ? MASKED : duration(day.work_hours))
@@ -450,13 +513,6 @@
       + (Number(day.sleep_estimated_hours) > 0 ? t(" · 含睡眠估算 ") + (hideTime() ? MASKED : number(day.sleep_estimated_hours, 2) + t(" 小时")) : "")
       + (day.source === "manual_estimate" ? t(" · 按当天总时长估算，无具体时间片段") : day.status === "partial" ? t(" · 全天记录不完整，时薪可能偏高") : "")
       + (day.manual_note && !isPrivate() ? t(" · 备注：") + day.manual_note : "");
-  }
-  function trendHasRecord(day) {
-    return day.status !== "future" && (day.status !== "unknown" || !!day.manual_kind || Number(day.sleep_estimated_hours) > 0);
-  }
-  function trendValue(day, field) {
-    const value = day[field];
-    return trendHasRecord(day) && value !== null && value !== undefined && Number.isFinite(Number(value)) ? Number(value) : null;
   }
   function svgElement(tag, attributes, text) {
     const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -572,7 +628,7 @@
     const selection = svgElement("g", { class: "trend-selection", "aria-hidden": "true" });
     svg.append(selection);
     trendPlot = { width: width, left: left, right: right, x: x, series: series, selection: selection };
-    $("trend-empty").hidden = hours.some(function (value) { return value !== null; });
+    $("trend-empty").hidden = hours.some(function (value) { return value !== null; }) || rates.some(function (value) { return value !== null; });
     selectTrendDate(Math.max(0, trendDays.findIndex(function (day) { return day.date === trendSelectedDate; })));
   }
   function compactAxis(value) {
@@ -596,6 +652,7 @@
     $("trend-rate").textContent = hideNumbers() ? MASKED : rate === null ? "—" : money(rate) + " " + data.settings.currency + t("/小时");
     slider.setAttribute("aria-valuetext", day.date + t("，工时 ") + $("trend-hours").textContent + t("，实际时薪 ") + $("trend-rate").textContent);
     const notes = [];
+    if (day.day_kind === "paid_holiday") notes.push(t("带薪假日"));
     if (hours === null) notes.push(t("缺少记录，不按零工时处理"));
     else {
       if (day.manual_kind === "daily_total") notes.push(t("手动估算的每日总工时"));
@@ -828,6 +885,97 @@
       return { effective_from: effective, annual_salary: Number(amount) };
     }).sort(function (a, b) { return a.effective_from.localeCompare(b.effective_from); });
   }
+  const holidayNames = { new_years_day:"元旦", martin_luther_king_jr_day:"马丁·路德·金纪念日", washingtons_birthday:"华盛顿诞辰", memorial_day:"阵亡将士纪念日", juneteenth:"六月节", independence_day:"独立日", labor_day:"劳动节", columbus_day:"哥伦布日", veterans_day:"退伍军人节", thanksgiving:"感恩节", christmas_day:"圣诞节" };
+  let holidayMonth = "", holidaySelected = "", holidayPreset = null, holidayRequest = 0, holidayError = false, holidaySupported = false;
+  function holidayForm() { return $("settings-form"); }
+  function holidayOverrides() {
+    try { const value = JSON.parse(holidayForm().elements.holiday_overrides_json.value); return Array.isArray(value) ? value : []; }
+    catch (_) { return []; }
+  }
+  function holidayKind(date) {
+    const override = holidayOverrides().find(function (entry) { return entry.date === date; });
+    const preset = holidayPreset && holidayPreset.get(date);
+    if (override) return { kind: override.kind, source: "个人调整", name: preset };
+    const d = new Date(date + "T12:00:00Z"), weekday = (d.getUTCDay() + 6) % 7;
+    const checked = Array.from(holidayForm().querySelectorAll('input[name="workday"]:checked')).some(function (input) { return Number(input.value) === weekday; });
+    if (preset && checked) return { kind: "paid_holiday", source: "预设", name: preset };
+    if (preset) return { kind: "off", source: "预设", name: preset };
+    return { kind: checked ? "workday" : "off", source: "", name: "" };
+  }
+  function holidayDescription(date) {
+    const item = holidayKind(date);
+    const label = item.kind === "paid_holiday" ? t("带薪假日") : item.kind === "workday" ? t("工作日") : t("休息日");
+    const name = item.name && holidayNames[item.name] ? t(holidayNames[item.name]) : "";
+    return date + " · " + label + (name ? " · " + name : "") + (item.source ? " (" + t(item.source) + ")" : "");
+  }
+  function renderHolidayCalendar() {
+    if (!holidayMonth) return;
+    const first = new Date(holidayMonth + "-01T12:00:00Z");
+    $("holiday-month-label").textContent = new Intl.DateTimeFormat(locale(), { year:"numeric", month:"long", timeZone:"UTC" }).format(first);
+    const grid = $("holiday-calendar-days"); grid.replaceChildren();
+    holidayMonthDays(holidayMonth).forEach(function (date) {
+      if (!date) { const blank = element("span", "holiday-calendar-blank"); grid.append(blank); return; }
+      const item = holidayKind(date), button = element("button", "holiday-calendar-day", String(Number(date.slice(-2))));
+      button.type = "button"; button.dataset.date = date; button.dataset.kind = item.kind;
+      if (item.source === "个人调整") button.classList.add("holiday-custom");
+      if (date === holidaySelected) button.classList.add("selected");
+      button.setAttribute("aria-pressed", String(date === holidaySelected));
+      button.setAttribute("aria-label", holidayDescription(date));
+      button.title = holidayDescription(date);
+      button.addEventListener("click", function () { holidaySelected = date; renderHolidayCalendar(); });
+      grid.append(button);
+    });
+    $("holiday-selected-label").textContent = holidaySelected ? holidayDescription(holidaySelected) : "";
+    $("holiday-prev-month").disabled = holidayMonth <= "0001-01";
+    $("holiday-next-month").disabled = holidayMonth >= "9999-12";
+    $("holiday-calendar-status").textContent = holidayError ? t("预设暂时无法读取；个人调整仍可保存。") : holidayPreset === null ? t("正在读取节假日预设…") : t("选择日期后调整；设置会重新计算历史。");
+  }
+  async function loadHolidayPreset() {
+    if (!holidaySupported) return;
+    const request = ++holidayRequest, month = holidayMonth, calendar = holidayForm().elements.holiday_calendar.value;
+    holidayPreset = null; holidayError = false; renderHolidayCalendar();
+    try {
+      const response = await fetch("/api/holiday-calendar?month=" + encodeURIComponent(month) + "&calendar=" + encodeURIComponent(calendar), { credentials:"same-origin", cache:"no-store", headers:authHeaders() });
+      if (!response.ok) throw new Error("holiday preset unavailable");
+      const result = await response.json();
+      if (request !== holidayRequest) return;
+      if (result.month !== month || result.calendar !== calendar || !Array.isArray(result.holidays)) throw new Error("invalid holiday preset");
+      holidayPreset = new Map(result.holidays.filter(function (item) { return item && typeof item.date === "string" && typeof item.id === "string"; }).map(function (item) { return [item.date, item.id]; }));
+    } catch (_) { if (request !== holidayRequest) return; holidayPreset = new Map(); holidayError = true; }
+    renderHolidayCalendar();
+  }
+  function initializeHolidayCalendar(settings) {
+    const form = holidayForm();
+    ++holidayRequest;
+    holidaySupported = configureHolidayControls(settings, form.elements.holiday_calendar, $("holiday-calendar-panel"), $("holiday-unavailable"));
+    form.elements.holiday_calendar.value = settings.holiday_calendar || "none";
+    form.elements.holiday_overrides_json.value = JSON.stringify(settings.holiday_overrides || []);
+    if (!holidaySupported) { holidayMonth = ""; holidaySelected = ""; return; }
+    const parts = new Intl.DateTimeFormat("en-US", {timeZone:settings.timezone || "UTC", year:"numeric", month:"2-digit", day:"2-digit"}).formatToParts(new Date());
+    const values = Object.fromEntries(parts.map(function (part) { return [part.type, part.value]; }));
+    holidaySelected = values.year + "-" + values.month + "-" + values.day;
+    holidayMonth = holidaySelected.slice(0, 7);
+    loadHolidayPreset();
+  }
+  function moveHolidayMonth(step) {
+    const y = Number(holidayMonth.slice(0, 4)), m = Number(holidayMonth.slice(5, 7));
+    let index = (y - 1) * 12 + m - 1 + step;
+    if (index < 0 || index >= 9999 * 12) return;
+    holidayMonth = String(Math.floor(index / 12) + 1).padStart(4, "0") + "-" + String(index % 12 + 1).padStart(2, "0");
+    holidaySelected = holidayMonth + "-01"; loadHolidayPreset();
+  }
+  $("holiday-prev-month").addEventListener("click", function () { moveHolidayMonth(-1); });
+  $("holiday-next-month").addEventListener("click", function () { moveHolidayMonth(1); });
+  holidayForm().elements.holiday_calendar.addEventListener("change", loadHolidayPreset);
+  holidayForm().querySelectorAll('input[name="workday"]').forEach(function (input) { input.addEventListener("change", renderHolidayCalendar); });
+  [["holiday-mark-paid", "paid_holiday"], ["holiday-mark-workday", "workday"], ["holiday-reset", null]].forEach(function (pair) {
+    $(pair[0]).addEventListener("click", function () {
+      if (!holidaySelected) return;
+      holidayForm().elements.holiday_overrides_json.value = JSON.stringify(holidayOverride(holidayOverrides(), holidaySelected, pair[1]));
+      renderHolidayCalendar();
+    });
+  });
+
   const settingsStatus = element("p", "field-hint");
   settingsStatus.setAttribute("role", "status"); settingsStatus.hidden = true;
   $("form-error").before(settingsStatus);
@@ -855,6 +1003,7 @@
     updateSleepPolicy();
     renderPowerStatus();
     form.querySelectorAll('input[name="workday"]').forEach(function (el) { el.checked = (settings.workdays || []).includes(Number(el.value)); });
+    initializeHolidayCalendar(settings);
     $("form-error").hidden = true;
     settingsStatus.hidden = true;
     vpnDetectionStatus = "idle";
@@ -966,6 +1115,7 @@
     const selectedDays = Array.from(form.querySelectorAll('input[name="workday"]:checked')).map(function (input) { return Number(input.value); });
     const salary = form.elements.annual_salary.value.trim();
     const settings = { timezone: form.elements.timezone.value.trim(), workdays: selectedDays, provider: form.elements.provider.value, service_id: form.elements.service_id.value.trim(), tracking_enabled: form.elements.tracking_enabled.checked, pause_on_sleep: form.elements.pause_on_sleep.checked, night_pause_enabled: form.elements.night_pause_enabled.checked, screen_alert_enabled: form.elements.screen_alert_enabled.checked };
+    addHolidaySettings(settings, holidaySupported, form.elements.holiday_calendar.value, holidayOverrides());
     settings.status_script_path = form.elements.status_script_path.value.trim();
     if (settings.provider === "script") settings.service_id = "";
     const showError = function (message) { $("form-error").textContent = message; $("form-error").hidden = false; };
@@ -1341,6 +1491,7 @@
       if (remove) { remove.textContent = t("移除"); remove.setAttribute("aria-label", t("移除此条薪资变更")); }
     });
     screenAlertRenderKey = "";
+    if (holidayMonth) renderHolidayCalendar();
     updatePrivacyControls(); updateBrowserAuthStatus(); updateSleepPolicy();
     if (data) { updateControls(); render(); }
     else updateTrackingControl();

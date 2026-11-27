@@ -34,11 +34,30 @@ html[data-privacy-time="hidden"] .manual-privacy-date-jump{display:flex}
 .manual-calendar-day small{font-size:8px;color:var(--text-secondary);white-space:nowrap}
 .manual-calendar-day.today{box-shadow:inset 0 -2px 0 var(--red)}
 .manual-calendar-day.selected{outline:2px solid var(--selected);outline-offset:1px;z-index:1}
+.manual-calendar-day.paid-holiday::before{content:"✦";position:absolute;left:3px;top:2px;font-size:8px;line-height:1;color:var(--selected)}
 .manual-calendar-day:disabled{cursor:default;color:var(--text-faint);opacity:.5}
 .manual-calendar-footer{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;font-size:10px;color:var(--text-secondary)}
 .manual-calendar .heatmap-legend{margin-top:12px}
 .manual-calendar-footer i{display:inline-block;width:7px;height:7px;background:var(--red);border-radius:50%;margin-right:5px}
 .manual-calendar-footer .secondary-button{padding:6px 8px;font-size:10px}
+.holiday-settings{margin-top:18px}
+.holiday-calendar-panel{border:1px solid var(--line);border-radius:8px;background:var(--subtle);padding:14px;margin-top:12px}
+.holiday-calendar-panel>summary{cursor:pointer;font-size:12px;font-weight:600;color:var(--ink)}
+.holiday-calendar-heading{display:flex;align-items:center;justify-content:space-between;gap:9px;margin:15px 0 12px}
+.holiday-calendar-heading h3{font-size:14px;margin:0;font-variant-numeric:tabular-nums}
+.holiday-calendar-heading .secondary-button{min-width:32px;padding:3px 10px;font-size:18px}
+.holiday-weekdays,.holiday-calendar-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.holiday-weekdays{text-align:center;font-size:10px;color:var(--text-soft);margin-bottom:5px}
+.holiday-calendar-day{position:relative;min-height:36px;padding:5px;border:1px solid transparent;border-radius:5px;background:transparent;color:var(--ink);font-size:12px}
+.holiday-calendar-day:hover{border-color:var(--selected)}
+.holiday-calendar-day[data-kind=paid_holiday]{background:var(--red-tint);color:var(--red-deep)}
+.holiday-calendar-day[data-kind=paid_holiday]::after{content:"✦";position:absolute;top:2px;right:3px;font-size:8px}
+.holiday-calendar-day[data-kind=off]{color:var(--text-soft)}
+.holiday-calendar-day.holiday-custom::before{content:"";position:absolute;bottom:3px;right:4px;width:4px;height:4px;border-radius:50%;background:var(--selected)}
+.holiday-calendar-day.selected{outline:2px solid var(--selected);outline-offset:1px;z-index:1}
+.holiday-selected-label{margin:13px 0;color:var(--ink);font-size:12px;line-height:1.5;min-height:1.5em}
+.holiday-actions{display:flex;gap:7px;flex-wrap:wrap}
+.holiday-actions .secondary-button{font-size:10px;padding:8px 10px}
 .manual-date-jump{border-top:1px solid var(--line);padding-top:14px;margin:14px 0 0}
 .manual-editor{min-width:0}
 .history-segments{border:1px solid var(--line);border-radius:6px;padding:12px;background:var(--subtle);margin-bottom:17px}

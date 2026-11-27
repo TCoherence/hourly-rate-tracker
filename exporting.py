@@ -8,6 +8,7 @@ import math
 from zoneinfo import ZoneInfo
 
 from core import calendar_month
+from holidays import day_kind, preset_holidays
 
 MAX_RESTORE_BYTES = 128 * 1024 * 1024
 # Leave room for request wrapping and JSON re-serialization in the browser.
@@ -63,11 +64,25 @@ def csv_daily(snapshot, now):
             months.add(month)
             month = _next_month(month)
 
+    # Paid leave contributes to the rate even without VPN observations.
+    # Include explicitly adjusted months and preset holidays in years with
+    # data, plus the current year, so those days are not silently omitted.
+    for entry in settings.get("holiday_overrides", []):
+        holiday = date.fromisoformat(entry["date"])
+        if holiday <= today and entry["kind"] == "paid_holiday":
+            months.add(holiday.replace(day=1))
+    if settings.get("holiday_calendar", "none") != "none":
+        for year in {month.year for month in months} | {today.year}:
+            for holiday in preset_holidays(year, settings["holiday_calendar"]):
+                if holiday <= today and day_kind(holiday, settings) == "paid_holiday":
+                    months.add(holiday.replace(day=1))
+
     timestamps = [s["ts"] for s in samples]
     out = io.StringIO(newline="")
     writer = csv.writer(out, lineterminator="\n")
     writer.writerow(["date", "timezone", "status", "work_hours", "vpn_hours", "sleep_estimated_hours",
-                     "manual_kind", "income", "currency", "actual_hourly_rate", "rate_status"])
+                     "manual_kind", "income", "currency", "actual_hourly_rate", "rate_status",
+                     "day_kind", "paid_leave_hours", "rate_denominator_hours"])
     for month in sorted(months):
         next_month = _next_month(month)
         start = datetime(month.year, month.month, 1, tzinfo=zone).timestamp()
@@ -83,7 +98,8 @@ def csv_daily(snapshot, now):
             writer.writerow([day["date"], settings["timezone"], day["status"], day["work_hours"],
                              day["vpn_work_hours"], day["sleep_estimated_hours"], day["manual_kind"] or "",
                              "" if day["income"] is None else day["income"], settings["currency"],
-                             "" if day["actual_rate"] is None else day["actual_rate"], day["rate_status"]])
+                             "" if day["actual_rate"] is None else day["actual_rate"], day["rate_status"],
+                             day["day_kind"], day["paid_leave_hours"], day["rate_denominator_hours"]])
     # BOM makes UTF-8 CSV open reliably in spreadsheet applications.
     return out.getvalue().encode("utf-8-sig")
 

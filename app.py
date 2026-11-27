@@ -37,6 +37,7 @@ from power import PowerMonitor
 from screen_monitor import DisplayMonitor
 from screen_alerts import ScreenAlertTracker
 from browser_auth import BrowserGrants, write_private_json
+from holidays import holiday_month
 import vpn
 
 ROOT = Path(__file__).resolve().parent
@@ -590,7 +591,7 @@ class Application:
             summary = self.cache.get(key)
         if summary is None:
             if demo:
-                sample_settings = dict(settings, annual_salary=180000, salary_history=[], theoretical_daily_hours=8, pause_on_sleep=True, work_start="09:00", work_end="17:00", workdays=[0, 1, 2, 3, 4], manual_pauses=[])
+                sample_settings = dict(settings, annual_salary=180000, salary_history=[], theoretical_daily_hours=8, pause_on_sleep=True, work_start="09:00", work_end="17:00", workdays=[0, 1, 2, 3, 4], holiday_calendar="none", holiday_overrides=[], manual_pauses=[])
                 samples = self.demo(now, settings["timezone"])
             else:
                 sample_settings = settings
@@ -797,6 +798,13 @@ def handler_for(app):
                 return self.reply(200, LoginItem(app.store.path, self.server.server_address[1]).status())
             if path.path == "/api/manual-entries":
                 return self.reply(200, app.manual_entries())
+            if path.path == "/api/holiday-calendar":
+                query = parse_qs(path.query)
+                try:
+                    return self.reply(200, holiday_month(query.get("month", [""])[0],
+                                                        query.get("calendar", [""])[0]))
+                except ValueError as error:
+                    return self.reply(400, {"error": str(error)})
             if path.path == "/api/export":
                 format_name = parse_qs(path.query).get("format", [""])[0]
                 if format_name not in ("json", "csv", "sqlite"):

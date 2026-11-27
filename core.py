@@ -15,6 +15,8 @@ from datetime import date, datetime, time as daytime, timedelta
 from typing import Iterable
 from zoneinfo import ZoneInfo
 
+from holidays import day_kind
+
 
 MAX_SAMPLE_GAP = 45.0
 VALID_STATES = frozenset({"connected", "disconnected", "unknown"})
@@ -108,6 +110,13 @@ def _configuration(settings: dict) -> dict:
         "start": start,
         "end": end,
         "weekdays": frozenset(weekdays),
+        "calendar": {
+            "workdays": list(weekdays),
+            "holiday_calendar": settings.get("holiday_calendar", "none"),
+            "holiday_overrides": settings.get("holiday_overrides", []),
+            "_holiday_override_map": {entry["date"]: entry["kind"]
+                                      for entry in settings.get("holiday_overrides", [])},
+        },
         "salary": salary,
         "theoretical_daily_hours": theoretical_hours,
         "pause_on_sleep": pause_on_sleep,
@@ -142,7 +151,7 @@ def _shift_months(day: date, months: int) -> date:
 
 
 def _schedule(day: date, config: dict) -> tuple[float, float] | None:
-    if day.weekday() not in config["weekdays"]:
+    if day_kind(day, config["calendar"]) != "workday":
         return None
     zone = config["zone"]
     start = datetime.combine(day, config["start"], zone).timestamp()
@@ -153,13 +162,15 @@ def _schedule(day: date, config: dict) -> tuple[float, float] | None:
 
 
 def _annual_workdays(year: int, config: dict) -> int:
-    return sum(day.weekday() in config["weekdays"]
+    # Paid leave is a paid day, although it is not an expected workday.
+    return sum(day_kind(day, config["calendar"]) in ("workday", "paid_holiday")
                for day in _dates(date(year, 1, 1), date(year + 1, 1, 1)))
 
 
 def _daily_income(day: date, observed: float, config: dict, annual_days: dict):
-    """Credit a recorded workday once, independently of clock-time overlap."""
-    if observed <= 0 or day.weekday() not in config["weekdays"]:
+    """Credit recorded workdays and paid holidays once, without inventing work."""
+    kind = day_kind(day, config["calendar"])
+    if kind == "off" or (kind == "workday" and observed <= 0):
         return 0.0
     salary = _salary_on(day, config)
     if salary is None:
@@ -167,6 +178,32 @@ def _daily_income(day: date, observed: float, config: dict, annual_days: dict):
     if day.year not in annual_days:
         annual_days[day.year] = _annual_workdays(day.year, config)
     return salary / annual_days[day.year]
+
+
+def _paid_leave_seconds(day: date, config: dict) -> float:
+    return (config["theoretical_daily_hours"] * 3600
+            if day_kind(day, config["calendar"]) == "paid_holiday" else 0.0)
+
+
+def _credited_paid_leave(day: date, config: dict, work_seconds: float, fraction: float = 1.0) -> float:
+    """Credit only the unworked part of the holiday's standard paid time."""
+    return max(0.0, _paid_leave_seconds(day, config) * fraction - work_seconds)
+
+
+def _remaining_day_fraction(day: date, start: float, config: dict) -> float:
+    """Fraction of a local day after a rolling-window start (DST aware)."""
+    begin = _midnight(day, config["zone"])
+    end = _midnight(day + timedelta(days=1), config["zone"])
+    if end <= begin:
+        return 0.0
+    return max(0.0, min(1.0, (end - max(start, begin)) / (end - begin)))
+
+
+def _period_financial_days(known, first, last, config):
+    """Include paid holidays even when no sample or manual entry exists."""
+    days = set(known)
+    days.update(day for day in _dates(first, last) if _paid_leave_seconds(day, config))
+    return sorted(days)
 
 
 def _rate_floor_applied(income, work_seconds):
@@ -207,8 +244,12 @@ def _period_start(period: str, now: float, zone: ZoneInfo) -> float:
 def _previous_period(period: str, today: date, config: dict):
     """Return a previous complete local-calendar period, never a guessed date."""
     if period == "today":
+        if today == date.min:
+            return None
         previous = today - timedelta(days=1)
-        while previous.weekday() not in config["weekdays"]:
+        while day_kind(previous, config["calendar"]) != "workday":
+            if previous == date.min:
+                return None
             previous -= timedelta(days=1)
         return previous, previous + timedelta(days=1), "上一个工作日"
     if period == "week":
@@ -240,19 +281,26 @@ def _period_comparison(period, now, config, segments, manual, current_rate):
     work = sum(entry["work"] for entry in known.values())
     recorded = sum(_recorded(entry) for entry in known.values())
     annual_days = {}
-    incomes = [_daily_income(day, _recorded(entry), config, annual_days)
-               for day, entry in known.items()]
+    financial_days = _period_financial_days(known, first, last, config)
+    incomes = [_daily_income(day, _recorded(known[day]) if day in known else False, config, annual_days)
+               for day in financial_days]
     income = None if any(value is None for value in incomes) else sum(incomes)
-    status, previous_rate = _actual_rate(income, work, minimum_hour=period == "today")
-    if not recorded:
+    paid_leave = sum(_credited_paid_leave(day, config, known.get(day, {}).get("work", 0.0))
+                     for day in financial_days)
+    denominator = work + paid_leave
+    status, previous_rate = _actual_rate(income, denominator,
+                                         minimum_hour=period == "today" and not paid_leave)
+    if not recorded and not paid_leave:
         status, previous_rate = "no_records", None
     percent = ((current_rate / previous_rate - 1) * 100
                if current_rate is not None and previous_rate is not None and previous_rate > 0
                else None)
     return {"label": label, "start": first.isoformat(), "end_exclusive": last.isoformat(),
             "actual_rate": previous_rate, "rate_status": status,
-            "rate_floor_applied": period == "today" and _rate_floor_applied(income, work),
+            "rate_floor_applied": period == "today" and not paid_leave and _rate_floor_applied(income, denominator),
             "delta_percent": percent, "recorded_days": recorded,
+            "paid_leave_hours": paid_leave / 3600,
+            "rate_denominator_hours": denominator / 3600,
             "period_days": (last - first).days}
 
 
@@ -699,7 +747,7 @@ def _percentage(part: float, whole: float) -> float | None:
 
 
 def _day_summary(day, entry, manual_entry, vpn_entry, begin, end, config, annual_days,
-                 *, future=False, partial_day=False):
+                 *, future=False, partial_day=False, prorate_start=False):
     """Share one daily representation between the heatmap and period chart."""
     elapsed = max(0.0, end - begin)
     slot = _schedule(day, config)
@@ -714,13 +762,22 @@ def _day_summary(day, entry, manual_entry, vpn_entry, begin, end, config, annual
         status = "observed"
     else:
         status = "partial"
-    income = _daily_income(day, _recorded(entry), config, annual_days)
-    rate_status, actual_rate = _actual_rate(income, entry["work"], minimum_hour=True)
-    if not _recorded(entry):
+    kind = day_kind(day, config["calendar"])
+    fraction = _remaining_day_fraction(day, begin, config) if prorate_start else 1.0
+    paid_leave = 0.0 if future else _credited_paid_leave(day, config, entry["work"], fraction)
+    income = 0.0 if future else _daily_income(day, _recorded(entry), config, annual_days)
+    if kind == "paid_holiday" and income is not None:
+        income *= fraction
+    denominator = entry["work"] + paid_leave
+    rate_status, actual_rate = _actual_rate(income, denominator, minimum_hour=kind != "paid_holiday")
+    if not _recorded(entry) and not paid_leave:
         rate_status = "no_records"
     return {
         "date": day.isoformat(),
+        "day_kind": kind,
         "work_hours": entry["work"] / 3600,
+        "paid_leave_hours": paid_leave / 3600,
+        "rate_denominator_hours": denominator / 3600,
         "observed_hours": entry["observed"] / 3600,
         "scheduled_hours": expected / 3600,
         "coverage_percent": _percentage(entry["scheduled_observed"], expected),
@@ -728,7 +785,7 @@ def _day_summary(day, entry, manual_entry, vpn_entry, begin, end, config, annual
         "income": income,
         "actual_rate": actual_rate,
         "rate_status": rate_status,
-        "rate_floor_applied": _rate_floor_applied(income, entry["work"]),
+        "rate_floor_applied": kind != "paid_holiday" and _rate_floor_applied(income, denominator),
         "manual_kind": manual_entry["kind"] if manual_entry else None,
         "source": (("manual_estimate" if manual_entry["kind"] == "daily_total" else "manual")
                    if manual_entry else ("sleep_estimate" if entry.get("sleep_estimated", 0) else "vpn")),
@@ -885,9 +942,10 @@ def calendar_month(samples, settings, first, now=None, manual_entries=None, slee
 def summarize(samples, settings, period="week", now=None, manual_entries=None, sleep_intervals=None) -> dict:
     """Return period metrics/days, yearly/recent heatmaps, and a recent timeline.
 
-    Each configured workday with a positive known observation interval earns
-    one fixed daily salary, even when observations occur outside schedule hours.
-    Entirely unknown dates earn nothing; non-workdays only add VPN work hours.
+    Each recorded workday and each paid holiday earns one fixed daily salary.
+    A paid holiday credits only the unworked portion of its standard daily
+    hours; observed VPN and manual work remain separate and are never invented.
+    Entirely unknown workdays earn nothing; non-workdays only add VPN work hours.
     Salary changes take effect on local calendar dates. Theoretical daily hours
     define only the hourly-rate baseline and never filter observed work or pay.
     Manual totals override a past date's work without inventing time intervals;
@@ -922,14 +980,30 @@ def summarize(samples, settings, period="week", now=None, manual_entries=None, s
     observed_scheduled = sum(day["scheduled_observed"] for day in known.values())
     scheduled = _scheduled_seconds(start, now, config)
     recorded_days = sum(_recorded(data) for data in known.values())
-    daily_incomes = [_daily_income(day, _recorded(data), config, annual_days)
-                    for day, data in known.items()]
+    first_day = datetime.fromtimestamp(start, zone).date()
+    financial_days = _period_financial_days(known, first_day, local_now.date() + timedelta(days=1), config)
+    daily_incomes = []
+    paid_leave = 0.0
+    for day in financial_days:
+        value = _daily_income(day, _recorded(known[day]) if day in known else False, config, annual_days)
+        standard_leave = _paid_leave_seconds(day, config)
+        fraction = 1.0
+        if standard_leave and period == "rolling_year":
+            fraction = _remaining_day_fraction(day, start, config)
+            if value is not None:
+                value *= fraction
+        leave = _credited_paid_leave(day, config, known.get(day, {}).get("work", 0.0), fraction)
+        daily_incomes.append(value)
+        paid_leave += leave
     salary_incomplete = any(value is None for value in daily_incomes)
     # A missing salary is not zero pay. Preserve the unset-salary empty state,
     # while an observed non-workday legitimately contributes no extra income.
     income = (None if salary_incomplete or (not daily_incomes and salary is None)
               else sum(daily_incomes))
-    rate_status, actual_rate = _actual_rate(income, work, minimum_hour=period == "today")
+    rate_denominator = work + paid_leave
+    holiday_today = period == "today" and day_kind(local_now.date(), config["calendar"]) == "paid_holiday"
+    rate_status, actual_rate = _actual_rate(income, rate_denominator,
+                                           minimum_hour=period == "today" and not holiday_today)
     delta = (
         (actual_rate / theoretical_rate - 1) * 100
         if actual_rate is not None and theoretical_rate is not None
@@ -941,7 +1015,6 @@ def summarize(samples, settings, period="week", now=None, manual_entries=None, s
     empty_day = {"work": 0.0, "observed": 0.0, "scheduled_observed": 0.0}
     period_vpn = _known_by_day(raw_segments, start, now, config)
     period_days = []
-    first_day = datetime.fromtimestamp(start, zone).date()
     for day in _dates(first_day, local_now.date() + timedelta(days=1)):
         midnight = _midnight(day, zone)
         next_midnight = _midnight(day + timedelta(days=1), zone)
@@ -949,7 +1022,7 @@ def summarize(samples, settings, period="week", now=None, manual_entries=None, s
         partial_day = begin > midnight or end < next_midnight
         daily = _day_summary(day, known.get(day, empty_day), active_manual.get(day),
                              period_vpn.get(day, {}), begin, end, config, annual_days,
-                             partial_day=partial_day)
+                             partial_day=partial_day, prorate_start=period == "rolling_year")
         daily["partial_day"] = partial_day
         period_days.append(daily)
 
@@ -994,7 +1067,7 @@ def summarize(samples, settings, period="week", now=None, manual_entries=None, s
         "salary_incomplete": salary_incomplete,
         "rate_status": rate_status,
         "actual_rate": actual_rate,
-        "rate_floor_applied": period == "today" and _rate_floor_applied(income, work),
+        "rate_floor_applied": period == "today" and not holiday_today and _rate_floor_applied(income, rate_denominator),
         "income": income,
         "recorded_days": recorded_days,
         "manual_days": len(active_manual),
@@ -1004,6 +1077,8 @@ def summarize(samples, settings, period="week", now=None, manual_entries=None, s
         "manual_entries": [{key: value for key, value in entry.items() if not key.startswith("_")}
                            for _, entry in sorted(active_manual.items())],
         "work_hours": work / 3600,
+        "paid_leave_hours": paid_leave / 3600,
+        "rate_denominator_hours": rate_denominator / 3600,
         "observed_hours": observed / 3600,
         "scheduled_hours": scheduled / 3600,
         "observed_scheduled_hours": observed_scheduled / 3600,

@@ -16,10 +16,12 @@ from core import validate_salary_amount, validate_salary_history, validate_theor
 from vpn import UUID, LOCAL_STATUS_SCRIPT, validate_status_script
 from timezone_detect import detect_system_timezone
 from legacy_compat import migrate_settings
+from holidays import validate_holiday_calendar, validate_holiday_overrides
 
 DEFAULTS = {"annual_salary": None, "salary_history": [], "currency": "USD", "timezone": "America/Los_Angeles",
             "theoretical_daily_hours": 8,
             "work_start": "09:00", "work_end": "17:00", "workdays": [0, 1, 2, 3, 4],
+            "holiday_calendar": "none", "holiday_overrides": [],
             "provider": "disabled", "service_id": "", "status_script_path": "", "tracking_enabled": False,
             "pause_on_sleep": True, "night_pause_enabled": False,
             "night_pause_start": "00:00", "night_pause_end": "09:00", "manual_pauses": [],
@@ -73,6 +75,8 @@ def validate_settings(patch, old=None, directory=None):
     if not isinstance(wd, list) or not wd or len(wd) > 7 or any(type(x) is not int or x not in range(7) for x in wd):
         raise ValueError("请至少选择一个工作日")
     s["workdays"] = sorted(set(wd))
+    s["holiday_calendar"] = validate_holiday_calendar(s["holiday_calendar"])
+    s["holiday_overrides"] = validate_holiday_overrides(s["holiday_overrides"])
     if s["provider"] not in ("disabled", "system", "verified_system", "script", "cisco"):
         raise ValueError("尚不支持这款 VPN；请选择已适配的类型")
     script_path = s["status_script_path"]

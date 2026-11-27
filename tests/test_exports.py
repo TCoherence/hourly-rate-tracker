@@ -107,6 +107,20 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(float(d["vpn_hours"]), expected["vpn_work_hours"])
         self.assertEqual(d["manual_kind"], "intervals_override")
 
+    def test_csv_includes_paid_leave_without_vpn_records(self):
+        self.app.store.save_settings({"holiday_overrides": [{"date": "2037-10-15", "kind": "paid_holiday"}]})
+        expected = next(day for day in self.app.history_month("2037-10")["days"]
+                        if day["date"] == "2037-10-15")
+        status, _, body = self.get("/api/export?format=csv")
+        self.assertEqual(status, 200)
+        rows = list(csv.DictReader(io.StringIO(body.decode("utf-8-sig"))))
+        actual = next(day for day in rows if day["date"] == "2037-10-15")
+        self.assertEqual(actual["day_kind"], "paid_holiday")
+        self.assertEqual(float(actual["paid_leave_hours"]), expected["paid_leave_hours"])
+        self.assertEqual(float(actual["rate_denominator_hours"]), expected["rate_denominator_hours"])
+        self.assertEqual(float(actual["income"]), expected["income"])
+        self.assertEqual(float(actual["actual_hourly_rate"]), expected["actual_rate"])
+
     def test_restore_requires_auth_and_csrf_and_preserves_rollback(self):
         backup = json.loads(self.get("/api/export?format=json")[2])
         # Some current data exists after the backup; it must be retained in a

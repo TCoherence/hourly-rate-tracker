@@ -66,6 +66,20 @@ test("money privacy keeps calendar hours; time privacy masks hours while retaini
   assert.equal(c.day.small.textContent, "7.25h");
 });
 
+test("paid holiday mark stays visible without replacing work colors or exposing hidden time", async () => {
+  const c = calendar();
+  c.data.days[0].day_kind = "paid_holiday";
+  c.render(); await flush();
+  assert.equal(c.day.classList.contains("paid-holiday"), true);
+  assert.equal(c.day.classList.contains("history-level-3"), true);
+  assert.match(c.day.attributes["aria-label"], /带薪假日/);
+  c.change(false, true);
+  assert.equal(c.day.classList.contains("paid-holiday"), true);
+  assert.doesNotMatch(c.day.attributes["aria-label"], /7\.25/);
+  c.language("en");
+  assert.match(c.day.attributes["aria-label"], /paid holiday/);
+});
+
 test("switching calendar language keeps hours and privacy intact", async () => {
   const c = calendar(); c.render(); await flush();
   assert.match(c.details().textContent, /当天总工时/);
