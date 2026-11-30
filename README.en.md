@@ -1,6 +1,8 @@
-# Hourly Rate / 工作占用
+# Donkey Hours / 小驴想下班
 
 [简体中文](README.md) | English
+
+[Version](VERSION) · [Changelog](CHANGELOG.md)
 
 **“I don't think I worked that much this week.” The data would like a word.**
 
@@ -47,6 +49,8 @@ You can optionally enable launch at macOS login in Settings. Browser authorizati
 - **Screen-sleep reminders.** If all online displays appear asleep while VPN time is still being counted, the app can mark a long interval for review. The default threshold is four hours. It only reminds you; it does not automatically deduct time.
 
 There's also a little vector donkey on the dashboard keeping you company. It settles down when your system requests reduced motion. No keystroke counting, window surveillance or “productivity score”: you decide what work and rest mean.
+
+[Watch the donkey pack its desk and tuck into the screen edge](docs/assets/pet-docks.gif)
 
 ## A completely fictional example
 

@@ -70,7 +70,7 @@ class FloatingWindowEventsTest(unittest.TestCase):
                 with os.fdopen(fd, 'w', encoding='utf-8') as stream:
                     json.dump({'port': server.server_address[1], 'session_token': app.session_token,
                                'pair_token': app.pair_token}, stream)
-                result = subprocess.run([str(binary), str(directory)], capture_output=True, text=True, timeout=20)
+                result = subprocess.run([str(binary), str(directory)], capture_output=True, text=True, timeout=30)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.strip(), 'FLOATING_WINDOW_EVENTS_OK')
                 after = app.store.export_snapshot()

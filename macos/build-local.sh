@@ -22,7 +22,7 @@ done
 umask 077
 mkdir -p "$output_dir"
 output_dir="$(cd "$output_dir" && pwd -P)"
-app="$output_dir/Hourly Rate.app"
+app="$output_dir/小驴想下班.app"
 if [ -e "$app" ] || [ -L "$app" ]; then
   echo "Output already exists; choose an empty --output directory." >&2
   exit 1
@@ -32,6 +32,10 @@ if [ -n "$runtime_dir" ] && [ ! -x "$runtime_dir/bin/python3" ]; then
   exit 1
 fi
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/backend/static"
+for language in en zh-Hans; do
+  mkdir -p "$app/Contents/Resources/$language.lproj"
+  cp "$project_dir/macos/Resources/$language.lproj/InfoPlist.strings" "$app/Contents/Resources/$language.lproj/"
+done
 backend="$app/Contents/Resources/backend"
 for file in VERSION app.py autostart.py binary_backup.py browser_auth.py core.py data_directory.py exporting.py holidays.py instance.py launcher.py legacy_compat.py power.py screen_alerts.py screen_monitor.py store.py timezone_detect.py vpn.py; do
   cp "$project_dir/$file" "$backend/$file"
@@ -48,8 +52,9 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>HourlyRate</string>
 <key>CFBundleIdentifier</key><string>org.hourlyrate.local.preview</string>
-<key>CFBundleName</key><string>Hourly Rate</string>
-<key>CFBundleDisplayName</key><string>工作占用</string>
+<key>CFBundleName</key><string>小驴想下班</string>
+<key>CFBundleDisplayName</key><string>小驴想下班</string>
+<key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
 <key>CFBundleVersion</key><string>$version</string>

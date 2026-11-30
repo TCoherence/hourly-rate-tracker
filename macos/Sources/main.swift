@@ -1,8 +1,10 @@
 import AppKit
 import Foundation
+import SwiftUI
 import WebKit
 
 private func L(_ chinese: String, _ english: String) -> String { PetLanguage.isChinese ? chinese : english }
+private var productName: String { L("小驴想下班", "Donkey Hours") }
 
 /// A compact template image stays legible on both light and dark menu bars.
 /// Its outlined ears and muzzle echo the floating donkey; a small mark signals
@@ -51,6 +53,72 @@ enum MenuBarVisual {
     }
 }
 
+private struct PetHiddenHint: View {
+    static let size = NSSize(width: 342, height: 134)
+    let restore: () -> Void
+    let dismiss: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+
+    private let coral = Color(red: 0.95, green: 0.56, blue: 0.49)
+    private var surface: Color {
+        colorScheme == .dark ? Color(red: 0.19, green: 0.14, blue: 0.12) : Color(red: 1, green: 0.96, blue: 0.93)
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 14)
+        HStack(spacing: 12) {
+            DonkeyPoseArtwork(pose: .packed)
+                .frame(width: 82, height: 48)
+                .frame(width: 90, height: 92)
+                .background(coral.opacity(0.18), in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 6) {
+                Text(L("小驴躲起来了", "Your donkey is tucked away"))
+                    .font(.system(size: 15, weight: .bold))
+                    .accessibilityAddTraits(.isHeader)
+                Text(L("也可以从菜单栏的小驴图标找回。", "Find it again from the donkey icon in the menu bar."))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button(action: restore) {
+                    Label(L("显示浮窗", "Show Floating Pet"), systemImage: "arrow.uturn.backward")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Color(red: 0.17, green: 0.10, blue: 0.08))
+                        .padding(.horizontal, 10)
+                        .frame(height: 28)
+                        .background(coral, in: RoundedRectangle(cornerRadius: 7))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("floating.restoreFromHint")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.trailing, 14)
+        }
+        .padding(.horizontal, 14)
+        .frame(width: Self.size.width, height: Self.size.height)
+        .background(surface, in: shape)
+        .overlay(shape.strokeBorder(coral.opacity(0.5)).allowsHitTesting(false))
+        .overlay(alignment: .topTrailing) {
+            Button(action: dismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 24, height: 24)
+                    .background(.primary.opacity(0.08), in: Circle())
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L("关闭提示", "Dismiss tip"))
+            .padding(8)
+        }
+    }
+}
+
+private final class PetHiddenHintHost: NSHostingView<PetHiddenHint> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     private let model = FloatingPetModel()
@@ -65,6 +133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     private var petVisibilityItem: NSMenuItem?
     private var hideHint: NSPopover?
     private var hideFallback: NSPanel?
+    private var hideHintDismissal: Task<Void, Never>?
     private var browserGrantItem: NSMenuItem?
     private var refreshTimer: Timer?
     private var displayTimer: Timer?
@@ -140,7 +209,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     private func installMenu() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.image = MenuBarVisual.icon(for: .unknown)
-        item.button?.toolTip = L("工作占用 · 正在连接", "Work Time · Connecting")
+        item.button?.toolTip = productName + L(" · 正在连接", " · Connecting")
         let menu = NSMenu()
         menu.delegate = self
         let state = NSMenuItem(title: L("正在连接本机服务…", "Connecting to local service…"), action: nil, keyEquivalent: "")
@@ -195,7 +264,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
             }
         }
         updatePetVisibilityItem()
-        webView?.window?.title = L("工作占用", "Work Time")
+        webView?.window?.title = productName
         // Re-render the last authenticated snapshot immediately; do not wait
         // for the slower dashboard poll or reload a possibly edited page.
         if let lastDashboard, !model.isBusy { apply(lastDashboard) }
@@ -217,69 +286,73 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     }
 
     private func showPet() {
-        hideHint?.close()
-        hideFallback?.close()
-        hideFallback = nil
+        dismissHideHint()
         pet.showWindow(nil)
         updatePetVisibilityItem()
     }
 
     private func hidePet() {
-        let frame = pet.window?.frame
         let visibleFrame = pet.window?.screen?.visibleFrame ?? NSScreen.main?.visibleFrame
         pet.close()
         updatePetVisibilityItem()
         // A menu action runs while the menu is still tracking. Defer the hint
         // until it closes, or the closing click can immediately dismiss it.
-        DispatchQueue.main.async { [weak self] in self?.showHideHintIfNeeded(frame: frame, visibleFrame: visibleFrame) }
+        DispatchQueue.main.async { [weak self] in self?.showHideHintIfNeeded(visibleFrame: visibleFrame) }
     }
 
-    private func showHideHintIfNeeded(frame: NSRect?, visibleFrame: NSRect?) {
-        let key = "hourly.menuBar.hideHintShown"
+    private func dismissHideHint() {
+        hideHintDismissal?.cancel()
+        hideHintDismissal = nil
+        hideHint?.close()
+        hideFallback?.close()
+        hideHint = nil
+        hideFallback = nil
+    }
+
+    private func showHideHintIfNeeded(visibleFrame: NSRect?) {
+        let key = "hourly.menuBar.hideHintShown.v2"
         guard pet.window?.isVisible == false, !UserDefaults.standard.bool(forKey: key) else { return }
-        let label = NSTextField(wrappingLabelWithString: L(
-            "小驴已隐藏。在屏幕顶栏点击小驴图标，选择“显示浮窗”即可找回。隐藏不会暂停计时。",
-            "Your donkey is hidden. Choose Show Floating Pet from the donkey in the menu bar to bring it back. Hiding does not pause tracking."))
-        label.frame = NSRect(x: 12, y: 10, width: 246, height: 64)
-        label.font = NSFont.systemFont(ofSize: 12)
-        let view = NSView(frame: NSRect(x: 0, y: 0, width: 270, height: 84))
-        view.addSubview(label)
+        let content = PetHiddenHint(restore: { [weak self] in self?.showPet() },
+                                    dismiss: { [weak self] in self?.dismissHideHint() })
+        let size = PetHiddenHint.size
+        let popoverShown: Bool
         if let button = statusItem?.button, button.window?.isVisible == true {
-            let controller = NSViewController(); controller.view = view
-            let popover = NSPopover(); popover.contentViewController = controller; popover.behavior = .transient
+            let controller = NSViewController()
+            controller.view = PetHiddenHintHost(rootView: content)
+            let popover = NSPopover()
+            popover.contentViewController = controller
+            popover.contentSize = size
+            popover.behavior = .transient
             hideHint = popover
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-            if popover.isShown {
-                UserDefaults.standard.set(true, forKey: key)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak self, weak popover] in
-                    popover?.close()
-                    if self?.hideHint === popover { self?.hideHint = nil }
-                }
-                return
-            }
-            hideHint = nil
+            popoverShown = popover.isShown
+        } else {
+            popoverShown = false
         }
-        // Some macOS menu bars do not expose a usable popover anchor. Show a
-        // short, non-activating hint near the pet instead of losing guidance.
-        guard let bounds = visibleFrame else { return }
-        let origin = frame?.origin ?? NSPoint(x: bounds.midX, y: bounds.midY)
-        let x = min(max(origin.x, bounds.minX), max(bounds.minX, bounds.maxX - 270))
-        let y = min(max(origin.y, bounds.minY), max(bounds.minY, bounds.maxY - 84))
-        let panel = NSPanel(contentRect: NSRect(x: x, y: y, width: 270, height: 84),
-                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.level = .floating; panel.isOpaque = false; panel.backgroundColor = .clear
-        panel.hasShadow = true; panel.isReleasedWhenClosed = false; panel.ignoresMouseEvents = true
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        let background = NSVisualEffectView(frame: view.bounds)
-        background.material = .popover; background.blendingMode = .behindWindow; background.state = .active
-        background.wantsLayer = true; background.layer?.cornerRadius = 12
-        label.removeFromSuperview(); background.addSubview(label); panel.contentView = background
-        hideFallback = panel; panel.orderFrontRegardless()
-        guard panel.isVisible else { hideFallback = nil; return }
+        if !popoverShown {
+            hideHint = nil
+            // Keep the recovery instructions near the menu bar even if its
+            // status item has no usable popover anchor.
+            guard let bounds = visibleFrame else { return }
+            let origin = NSPoint(x: max(bounds.minX, bounds.maxX - size.width - 16),
+                                 y: max(bounds.minY, bounds.maxY - size.height - 12))
+            let panel = NSPanel(contentRect: NSRect(origin: origin, size: size),
+                                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            panel.level = .floating
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.hasShadow = true
+            panel.isReleasedWhenClosed = false
+            panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            panel.contentView = PetHiddenHintHost(rootView: content)
+            panel.orderFrontRegardless()
+            guard panel.isVisible else { return }
+            hideFallback = panel
+        }
         UserDefaults.standard.set(true, forKey: key)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak self, weak panel] in
-            panel?.close()
-            if self?.hideFallback === panel { self?.hideFallback = nil }
+        hideHintDismissal = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(10)) } catch { return }
+            self?.dismissHideHint()
         }
     }
 
@@ -315,8 +388,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     private func setMenuState(_ status: PetTrackingStatus, _ description: String) {
         stateItem?.title = description
         statusItem?.button?.image = MenuBarVisual.icon(for: status)
-        statusItem?.button?.toolTip = L("工作占用 · ", "Work Time · ") + description
-        statusItem?.button?.setAccessibilityLabel(L("工作占用 · ", "Work Time · ") + description)
+        statusItem?.button?.toolTip = productName + " · " + description
+        statusItem?.button?.setAccessibilityLabel(productName + " · " + description)
     }
 
     private func hideDisplayValues() {
@@ -649,7 +722,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
                 let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 780),
                                       styleMask: [.titled, .closable, .miniaturizable, .resizable],
                                       backing: .buffered, defer: false)
-                window.title = L("工作占用", "Work Time")
+                window.title = productName
                 window.contentView = view
                 window.center()
                 window.isReleasedWhenClosed = false

@@ -75,8 +75,8 @@ document.getElementById('open-manual').title = '离线演示不能补录真实�
     html = html.replace('  <script src="/manual.js" defer></script>\n', '')
     html = html.replace('<script src="/theme.js"></script>', '<script>' + (ROOT / "static" / "theme.js").read_text() + '</script>')
     html = html.replace('href="/logs.html"', 'href="#" aria-disabled="true" title="实时日志仅在本机应用中可用"')
-    html = html.replace('<title>工作占用 · 时薪仪表盘</title>', '<title>工作占用 · 离线演示（模拟数据）</title>')
-    html = html.replace('href="/" aria-label="工作占用首页"', 'href="#" aria-label="工作占用首页"')
+    html = html.replace('<title>小驴想下班 · 时薪仪表盘</title>', '<title>小驴想下班 · 离线演示（模拟数据）</title>')
+    html = html.replace('href="/" aria-label="小驴想下班首页"', 'href="#" aria-label="小驴想下班首页"')
     html = html.replace('</body>', '<script>' + bridge + '\n' + script + '\n' + lock + '</script></body>')
     destination = ROOT / "preview.html"
     destination.write_text(html, encoding="utf-8")

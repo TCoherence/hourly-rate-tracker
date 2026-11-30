@@ -5,7 +5,7 @@
   const t = value => window.hourlyI18n ? window.hourlyI18n.t(value) : value;
   const locale = () => window.hourlyI18n && window.hourlyI18n.language() === "en" ? "en-US" : "zh-CN";
   if (window.hourlyI18n) window.hourlyI18n.register({
-    "实时 VPN 日志 · 工作占用": "Live VPN log · Time / Cost", "工作占用": "Time / Cost", "返回仪表盘": "Back to dashboard",
+    "实时 VPN 日志 · 小驴想下班": "Live VPN log · Donkey Hours", "返回仪表盘": "Back to dashboard",
     "实时 VPN 日志": "Live VPN log", "每 15 秒检测一次 VPN，仅在状态变化时新增日志。页面每 3 秒更新，最近的记录显示在最上方。": "VPN status is checked every 15 seconds. A log entry is added only when the status changes. This page refreshes every 3 seconds, with the newest entries first.",
     "最近 VPN 状态变化": "Recent VPN status changes", "正在读取本机日志…": "Loading local log…", "立即刷新": "Refresh now",
     "时间已隐藏，日志详情暂时不可见。请回到仪表盘选择显示时间后再查看。": "Time is hidden, so log details are unavailable. Return to the dashboard and show time to view them.",

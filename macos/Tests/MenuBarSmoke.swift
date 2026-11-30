@@ -7,7 +7,7 @@ import Foundation
     @MainActor static func main() {
         let application = NSApplication.shared
         application.setActivationPolicy(.accessory)
-        let hintKey = "hourly.menuBar.hideHintShown"
+        let hintKey = "hourly.menuBar.hideHintShown.v2"
         // The temporary test executable has its own process preference domain.
         UserDefaults.standard.removeObject(forKey: hintKey)
         let delegate = AppDelegate()
@@ -43,20 +43,34 @@ import Foundation
             precondition(delegate.pet.window?.isVisible == false)
             precondition(item.title == "显示浮窗" || item.title == "Show Floating Pet")
             // A genuine NSApplication loop drains the deferred menu callback.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(300))
                 let popoverShown = delegate.hideHint?.isShown == true
                 let fallbackShown = delegate.hideFallback?.isVisible == true
                 let shown = popoverShown || fallbackShown
                 if shown {
                     precondition(UserDefaults.standard.bool(forKey: hintKey))
                     print(popoverShown ? "MENU_BAR_POPOVER_SHOWN" : "MENU_BAR_FALLBACK_SHOWN")
+                    let root = popoverShown ? delegate.hideHint?.contentViewController?.view : delegate.hideFallback?.contentView
+                    guard let root, let hintWindow = root.window else { fatalError("Missing the restore hint window") }
+                    capture(hintWindow, "hide-hint")
+                    let y = root.isFlipped ? root.bounds.maxY - 28 : root.bounds.minY + 28
+                    let location = root.convert(NSPoint(x: 163, y: y), to: nil)
+                    for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                        guard let event = NSEvent.mouseEvent(with: kind, location: location, modifierFlags: [],
+                            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: hintWindow.windowNumber,
+                            context: nil, eventNumber: 1, clickCount: 1, pressure: kind == .leftMouseDown ? 1 : 0)
+                        else { fatalError("Could not create a restore button test event") }
+                        hintWindow.sendEvent(event)
+                    }
+                    try? await Task.sleep(for: .milliseconds(150))
                 } else {
                     precondition(!UserDefaults.standard.bool(forKey: hintKey))
                     print("MENU_BAR_HINT_UNAVAILABLE")
                     print("MENU_BAR_ANCHOR_VISIBLE=\(menuButton.window?.isVisible == true)")
+                    precondition(application.sendAction(item.action!, to: item.target, from: item))
                 }
-                precondition(application.sendAction(item.action!, to: item.target, from: item))
-                precondition(delegate.pet.window?.isVisible == true)
+                precondition(delegate.pet.window?.isVisible == true, "The restore button must bring the pet back")
                 precondition(item.title == "隐藏浮窗" || item.title == "Hide Floating Pet")
                 precondition(delegate.hideHint?.isShown != true)
                 precondition(delegate.hideFallback?.isVisible != true)
@@ -70,15 +84,12 @@ import Foundation
                 precondition(menuButton.toolTip?.contains("synthetic unknown") == true)
                 if shown {
                     precondition(application.sendAction(item.action!, to: item.target, from: item))
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                        precondition(delegate.hideHint?.isShown != true)
-                        precondition(delegate.hideFallback?.isVisible != true)
-                        precondition(application.sendAction(item.action!, to: item.target, from: item))
-                        Task { await checkEdgeDocking(delegate, movePointer: { pointer = $0 }, setReduceMotion: { reduceMotion = $0 }) }
-                    }
-                } else {
-                    Task { await checkEdgeDocking(delegate, movePointer: { pointer = $0 }, setReduceMotion: { reduceMotion = $0 }) }
+                    try? await Task.sleep(for: .milliseconds(300))
+                    precondition(delegate.hideHint?.isShown != true)
+                    precondition(delegate.hideFallback?.isVisible != true)
+                    precondition(application.sendAction(item.action!, to: item.target, from: item))
                 }
+                await checkEdgeDocking(delegate, movePointer: { pointer = $0 }, setReduceMotion: { reduceMotion = $0 })
             }
         }
         application.run()
@@ -114,40 +125,43 @@ import Foundation
         try? await Task.sleep(for: .milliseconds(1_700))
         precondition(pet.isTucked && window.frame == handleFrame)
         capture(window, "peek")
-        var handle = window.frame
+        let handle = window.frame
         movePointer(NSPoint(x: handle.midX, y: handle.midY))
         pet.handleHover(true)
-        precondition(!pet.isTucked && window.frame.contains(handle))
-        pet.handleHover(false) // A stale exit during resize must not collapse the card.
         try? await Task.sleep(for: .milliseconds(250))
-        precondition(window.frame.width == 228)
-        movePointer(NSPoint(x: -100_000, y: -100_000))
-        pet.handleHover(false)
-        try? await Task.sleep(for: .milliseconds(1_700))
-        precondition(pet.isTucked && window.frame == handle)
+        precondition(pet.isTucked && window.frame == handle, "Hover must not reveal the docked pet")
         delegate.menuWillOpen(menu)
         precondition(visibility.title == "Show Floating Pet")
         precondition(application.sendAction(visibility.action!, to: visibility.target, from: visibility))
         precondition(!pet.isTucked && window.frame == anchor, "Menu restore: tucked=\(pet.isTucked), actual \(window.frame), expected \(anchor)")
+        try? await Task.sleep(for: .milliseconds(600))
 
         let low = NSScreen.screens.min { $0.frame.minY < $1.frame.minY }!.visibleFrame
-        window.setFrame(NSRect(x: low.midX - 64, y: low.minY, width: 128, height: 84), display: true)
-        let bottom = window.frame
+        let high = NSScreen.screens.max { $0.frame.maxY < $1.frame.maxY }!.visibleFrame
         setReduceMotion(true)
-        pet.setEdgeAutoHide(true)
-        try? await Task.sleep(for: .milliseconds(850))
-        precondition(pet.isTucked && window.frame == PetDockEdge.bottom.handle(in: bottom),
-                     "Bottom handle: tucked=\(pet.isTucked), actual \(window.frame), anchor \(bottom), displays \(NSScreen.screens.map(\.frame))")
-        handle = window.frame
-        movePointer(NSPoint(x: handle.midX, y: handle.midY))
-        pet.handleHover(true)
-        precondition(window.frame.height == 186 && window.frame.contains(handle))
-        movePointer(NSPoint(x: -100_000, y: -100_000))
-        pet.handleHover(false)
-        try? await Task.sleep(for: .milliseconds(1_050))
-        precondition(pet.isTucked)
-        precondition(application.sendAction(toggle.action!, to: toggle.target, from: toggle))
-        precondition(toggle.state == .off && !pet.isTucked && window.frame == bottom)
+        for (edge, bounds) in [(PetDockEdge.bottom, low), (.top, high)] {
+            movePointer(NSPoint(x: -100_000, y: -100_000))
+            let y = edge == .top ? bounds.maxY - 84 : bounds.minY
+            window.setFrame(NSRect(x: floor(bounds.midX) - 64, y: y, width: 128, height: 84), display: true)
+            let anchor = window.frame
+            pet.setEdgeAutoHide(true)
+            try? await Task.sleep(for: .milliseconds(900))
+            let tab = edge.handle(in: anchor)
+            precondition(pet.isTucked && window.frame == tab,
+                         "Expected the \(edge) edge tab at \(tab), actual \(window.frame)")
+            movePointer(NSPoint(x: tab.midX, y: tab.midY))
+            pet.handleHover(true)
+            precondition(pet.isTucked && window.frame == tab)
+            delegate.menuWillOpen(menu)
+            precondition(application.sendAction(visibility.action!, to: visibility.target, from: visibility))
+            precondition(!pet.isTucked && window.frame == anchor)
+            movePointer(NSPoint(x: -100_000, y: -100_000))
+            pet.handleHover(false)
+            try? await Task.sleep(for: .milliseconds(900))
+            precondition(pet.isTucked && window.frame == tab)
+            precondition(application.sendAction(toggle.action!, to: toggle.target, from: toggle))
+            precondition(toggle.state == .off && !pet.isTucked && window.frame == anchor)
+        }
         finish(delegate)
     }
 

@@ -1,0 +1,32 @@
+# 更新日志 / Changelog
+
+记录影响用户的变化。See [VERSION](VERSION) for the current version.
+
+## 未发布 / Unreleased
+
+- Web、Mac 和 README 统一使用「小驴想下班 / Donkey Hours」。
+- 小驴支持四边停靠。点击整个把手都能唤出小驴，拖动把手可调整位置。点击小驴查看详情，移开鼠标自动收回。首次手动隐藏时可从菜单栏提示卡直接找回。
+- The web, Mac app, and README use the same product name, Donkey Hours.
+- The donkey docks on all four edges. Click anywhere on the tab to bring it back, or drag the tab to move it. Click the donkey for controls and move the pointer away to tuck it again. The first time you hide it manually, a menu bar tip offers a restore button.
+
+## 0.2.0 · 预览基线 / Preview baseline
+
+### 简体中文
+
+这是首次集中记录已有功能的版本。该版本号可用于本地构建。
+
+- **Mac 浮窗与菜单栏**：小驴可暂停或恢复计时，靠边收起和悬停展开。菜单可打开仪表盘、设置或找回浮窗。
+- **共享显示偏好**：Mac 应用、浮窗和已授权的本机浏览器同步语言和隐私开关。金额与工时可分别隐藏。
+- **工作历史**：可补录、拆分、合并和撤销时段，也可单独复核未知缺口。明确暂停与未确认的 VPN 状态分开呈现。
+- **收入与日历**：支持薪资生效日期、节假日预设、自定义工作日和带薪假。已过去的工作日分配固定日薪，未知工时暂按零估算，图表标记缺口。
+- **本机数据**：SQLite 和 JSON 可备份及恢复，CSV 提供按日汇总。VPN 状态支持系统来源或自定本机脚本。
+
+### English
+
+This baseline documents existing features and provides a version for local builds.
+
+- **Mac widget and menu bar.** Pause or resume tracking from the donkey widget. It can tuck into a screen edge and expand on hover. Use the menu bar to open the dashboard, settings, or widget.
+- **Shared display preferences.** The Mac app, widget, and authorized local browsers share language settings and separate switches for hiding pay and work time.
+- **Work history.** Add, split, merge, and undo work intervals, or review missing periods individually. Scheduled pauses and unconfirmed VPN states appear separately.
+- **Pay and work calendar.** Set salary effective dates, holiday presets, custom workdays, and paid holidays. Past workdays receive fixed daily pay, with missing hours estimated as zero and gaps marked in charts.
+- **Local storage.** Restore from SQLite or JSON backups and export daily summaries as CSV. Read VPN status from a system source or a custom local script.

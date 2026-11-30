@@ -16,6 +16,7 @@ import SwiftUI
     }
 
     @MainActor static func main() async {
+        var step = "setup"
         do {
             guard CommandLine.arguments.count == 2 else { throw Failure.invalidState }
             let application = NSApplication.shared
@@ -31,7 +32,9 @@ import SwiftUI
                 if let numbers { model.showNumbers = numbers }
                 if let hours { model.showTime = hours }
             }
-            let controller = FloatingPetWindowController(model: model)
+            var pointer = NSPoint(x: -10_000, y: -10_000)
+            let controller = FloatingPetWindowController(model: model, pointerLocation: { pointer },
+                                                         reduceMotion: { false })
             controller.showWindow(nil)
             guard let panel = controller.window else { throw Failure.invalidState }
             defer { panel.close() }
@@ -81,8 +84,16 @@ import SwiftUI
                               width: CGFloat(maxX - minX + 1) * scaleX,
                               height: CGFloat(maxY - minY + 1) * scaleY)
             }
+            func waitUntilDocked() async throws {
+                for _ in 0..<55 {
+                    if controller.isTucked { return }
+                    try await Task.sleep(for: .milliseconds(50))
+                }
+                throw Failure.timedOut
+            }
             // A drag must move even with one coalesced move event, and must
             // not also act as a click and pin the panel open on mouse-up.
+            step = "drag the compact pet"
             let initial = panel.frame.origin
             try send(.leftMouseDown, NSPoint(x: 64, y: 50))
             try send(.leftMouseDragged, NSPoint(x: 84, y: 60))
@@ -93,6 +104,7 @@ import SwiftUI
                   !model.pinned, panel.frame.size == NSSize(width: 128, height: 84)
             else { throw Failure.invalidState }
             // Click the collapsed animal to pin open, then the primary button.
+            step = "expand and pause at the center"
             let closedBody = try paintedBody()
             try click(NSPoint(x: 64, y: 50))
             try await Task.sleep(nanoseconds: 300_000_000)
@@ -118,6 +130,7 @@ import SwiftUI
             // entering near an edge can cause an immediate hover exit, then
             // re-entry on collapse. Closing must not drift even when screen
             // constraints move the expanded frame.
+            step = "expand and close near each screen edge"
             try click(NSPoint(x: 64, y: 125))
             try await Task.sleep(nanoseconds: 300_000_000)
             guard let screen = NSScreen.main, panel.frame.size == NSSize(width: 128, height: 84)
@@ -160,6 +173,7 @@ import SwiftUI
             }
             // Drag an already expanded card all the way to the bottom-right.
             // Clamp the animal, not the large card, then flip both directions.
+            step = "drag an expanded panel and restore its last position"
             panel.setFrameOrigin(NSPoint(x: bounds.midX - 64, y: bounds.midY))
             let beforeDrag = panel.frame
             let bodyBeforeDrag = try paintedBody()
@@ -201,6 +215,7 @@ import SwiftUI
             restored.close()
             // Both privacy buttons stay visible and clickable in the narrow
             // header when the animal sits on the right and the card opens up.
+            step = "interact with the card near the bottom edge"
             try click(NSPoint(x: 27, y: 48))
             try await Task.sleep(nanoseconds: 100_000_000)
             guard model.showNumbers else { fputs("Amount toggle missed\n", stderr); throw Failure.invalidState }
@@ -221,9 +236,90 @@ import SwiftUI
             guard abs(panel.frame.minX - (bounds.maxX - 128)) < 1,
                   abs(panel.frame.minY - bounds.minY) < 1,
                   panel.frame.size == NSSize(width: 128, height: 84) else { throw Failure.invalidState }
+            // Hover keeps the tab tucked, dragging repositions it, and a
+            // click anywhere on the tab reveals the compact mascot.
+            step = "dock at the right edge"
+            let dockAnchor = NSRect(x: bounds.maxX - 128, y: floor(bounds.midY) - 42, width: 128, height: 84)
+            panel.setFrame(dockAnchor, display: true)
+            controller.setEdgeAutoHide(true)
+            try await waitUntilDocked()
+            var handle = PetDockEdge.right.handle(in: dockAnchor)
+            guard controller.isTucked, panel.frame == handle else {
+                fputs("Expected right-edge tab at \(handle), actual \(panel.frame)\n", stderr)
+                throw Failure.invalidState
+            }
+            step = "hover over and drag the tab"
+            pointer = NSPoint(x: handle.midX, y: handle.midY)
+            controller.handleHover(true)
+            try await Task.sleep(for: .milliseconds(200))
+            guard controller.isTucked, panel.frame == handle, !model.pinned else {
+                fputs("Hover expanded the dock\n", stderr)
+                throw Failure.invalidState
+            }
+            try send(.leftMouseDown, NSPoint(x: 19, y: 46))
+            try send(.leftMouseDragged, NSPoint(x: 19, y: 76))
+            try send(.leftMouseUp, NSPoint(x: 19, y: 46))
+            handle = handle.offsetBy(dx: 0, dy: 30)
+            guard controller.isTucked, panel.frame == handle, !model.pinned else {
+                fputs("Dragging along the edge moved or opened the wrong frame: \(panel.frame)\n", stderr)
+                throw Failure.invalidState
+            }
+            try await Task.sleep(for: .milliseconds(100))
+            step = "click the mascot artwork and let it return"
+            pointer = NSPoint(x: handle.midX, y: handle.midY)
+            try click(NSPoint(x: 19, y: 46))
+            try await Task.sleep(for: .milliseconds(650))
+            controller.handleHover(true)
+            guard !controller.isTucked, !model.pinned, panel.frame.size == NSSize(width: 128, height: 84),
+                  panel.frame.maxX == bounds.maxX else {
+                fputs("Clicking the artwork must show only the compact pet\n", stderr)
+                throw Failure.invalidState
+            }
+            let bodyAfterReveal = try paintedBody()
+            guard bodyAfterReveal.midX < handle.midX else { throw Failure.invalidState }
+
+            step = "redock after leaving the compact mascot"
+            pointer = NSPoint(x: -10_000, y: -10_000)
+            controller.handleHover(false)
+            try await waitUntilDocked()
+            guard panel.frame == handle else { throw Failure.invalidState }
+
+            step = "click the tab background beside the artwork"
+            pointer = NSPoint(x: handle.minX + 4, y: handle.minY + 35)
+            try click(NSPoint(x: 4, y: 35))
+            try await Task.sleep(for: .milliseconds(650))
+            guard !controller.isTucked, panel.frame.size == NSSize(width: 128, height: 84)
+            else { throw Failure.invalidState }
+            pointer = NSPoint(x: -10_000, y: -10_000)
+            controller.handleHover(false)
+            try await waitUntilDocked()
+
+            step = "open details from the compact pet without pinning"
+            pointer = NSPoint(x: handle.midX, y: handle.midY)
+            try click(NSPoint(x: 19, y: 13))
+            try await Task.sleep(for: .milliseconds(650))
+            try click(NSPoint(x: 64, y: 50))
+            try await Task.sleep(for: .milliseconds(200))
+            guard !controller.isTucked, !model.pinned, panel.frame.size == NSSize(width: 228, height: 152)
+            else { throw Failure.invalidState }
+            pointer = NSPoint(x: -10_000, y: -10_000)
+            controller.handleHover(false)
+            try await waitUntilDocked()
+            guard panel.frame == handle else { throw Failure.invalidState }
+
+            step = "drag the tab away from the edge"
+            try send(.leftMouseDown, NSPoint(x: 19, y: 46))
+            try send(.leftMouseDragged, NSPoint(x: -105, y: 46))
+            pointer = NSPoint(x: handle.midX - 124, y: handle.midY)
+            try send(.leftMouseUp, NSPoint(x: 19, y: 46))
+            controller.handleHover(true)
+            guard !controller.isTucked, !model.pinned, panel.frame.size == NSSize(width: 128, height: 84) else {
+                fputs("Dragging away from the edge expanded the details\n", stderr)
+                throw Failure.invalidState
+            }
             print("FLOATING_WINDOW_EVENTS_OK")
         } catch {
-            fputs("Isolated floating window event check failed: \(error)\n", stderr)
+            fputs("Isolated floating window event check failed (\(step)): \(error)\n", stderr)
             exit(1)
         }
     }

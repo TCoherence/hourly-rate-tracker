@@ -27,7 +27,7 @@ func render(_ hours: Int) -> CGImage {
     NSGraphicsContext.saveGraphicsState(); let ctx = NSGraphicsContext(bitmapImageRep: rep)!; NSGraphicsContext.current = ctx
     paper.setFill(); NSRect(x:0,y:0,width:width,height:height).fill()
     box(32, 31, 896, 478, 18, card, border)
-    box(57, 456, 14, 14, 4, red); txt("工作占用", 82, 450, 19, ink, .bold)
+    box(57, 456, 14, 14, 4, red); txt("小驴想下班", 82, 450, 19, ink, .bold)
     txt("LOCAL FIRST  ·  CONCEPT DEMO", 618, 454, 11, muted, .medium)
     box(57, 411, 846, 1, 0, border)
     txt("感觉这周没怎么加班？", 57, 357, 29, ink, .bold)

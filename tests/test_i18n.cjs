@@ -10,7 +10,7 @@ function page({ locale = "en-US", saved = null, broken = false } = {}) {
   const windowHandlers = {}, documentHandlers = {}, events = [];
   const label = { nodeValue: "  设置  ", isConnected: true, parentElement: { tagName: "BUTTON", hasAttribute: () => false } };
   const dynamic = { nodeValue: "等待记录", isConnected: true, parentElement: { tagName: "SPAN", hasAttribute: () => false } };
-  const title = { textContent: "工作占用 · 时薪仪表盘", dataset: {} };
+  const title = { textContent: "小驴想下班 · 时薪仪表盘", dataset: {} };
   const attr = { isConnected: true, values: { "aria-label": "打开本机设置" }, getAttribute(k) { return this.values[k] ?? null; }, setAttribute(k,v) { this.values[k] = v; } };
   const control = { value: "", handlers: {}, addEventListener(name, fn) { this.handlers[name] = fn; } };
   const document = {
@@ -37,6 +37,7 @@ test("defaults to system language and translates static content without changing
   assert.equal(p.window.hourlyI18n.language(), "en");
   assert.equal(p.document.documentElement.lang, "en");
   assert.equal(p.label.nodeValue, "  Settings  ");
+  assert.equal(p.title.textContent, "Donkey Hours · Hourly rate dashboard");
   assert.equal(p.attr.values["aria-label"], "Open local settings");
   assert.equal(p.store.has("hourly-rate-language"), false);
 });
@@ -52,6 +53,7 @@ test("selection persists, broadcasts, and preserves a changed dynamic node", () 
   assert.equal(p.events.at(-1).type, "hourly:language-change");
   p.window.hourlyI18n.setPreference("zh");
   assert.equal(p.label.nodeValue, "  设置  ");
+  assert.equal(p.title.textContent, "小驴想下班 · 时薪仪表盘");
   assert.equal(p.dynamic.nodeValue, "用户修改了内容");
 });
 
