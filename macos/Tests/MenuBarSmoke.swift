@@ -12,7 +12,9 @@ import Foundation
         UserDefaults.standard.removeObject(forKey: hintKey)
         let delegate = AppDelegate()
         var pointer = NSPoint(x: -100_000, y: -100_000)
-        delegate.pet = FloatingPetWindowController(model: delegate.model, pointerLocation: { pointer })
+        var reduceMotion = false
+        delegate.pet = FloatingPetWindowController(model: delegate.model, pointerLocation: { pointer },
+                                                    reduceMotion: { reduceMotion })
         delegate.pet.setEdgeAutoHide(false)
         delegate.installMenu()
         guard let item = delegate.petVisibilityItem, let menuButton = delegate.statusItem?.button else {
@@ -72,17 +74,18 @@ import Foundation
                         precondition(delegate.hideHint?.isShown != true)
                         precondition(delegate.hideFallback?.isVisible != true)
                         precondition(application.sendAction(item.action!, to: item.target, from: item))
-                        Task { await checkEdgeDocking(delegate, movePointer: { pointer = $0 }) }
+                        Task { await checkEdgeDocking(delegate, movePointer: { pointer = $0 }, setReduceMotion: { reduceMotion = $0 }) }
                     }
                 } else {
-                    Task { await checkEdgeDocking(delegate, movePointer: { pointer = $0 }) }
+                    Task { await checkEdgeDocking(delegate, movePointer: { pointer = $0 }, setReduceMotion: { reduceMotion = $0 }) }
                 }
             }
         }
         application.run()
     }
 
-    @MainActor private static func checkEdgeDocking(_ delegate: AppDelegate, movePointer: (NSPoint) -> Void) async {
+    @MainActor private static func checkEdgeDocking(_ delegate: AppDelegate, movePointer: (NSPoint) -> Void,
+                                                    setReduceMotion: (Bool) -> Void) async {
         let pet = delegate.pet!
         let window = pet.window!
         let menu = delegate.statusItem!.menu!
@@ -93,11 +96,24 @@ import Foundation
         let right = NSScreen.screens.max { $0.frame.maxX < $1.frame.maxX }!.visibleFrame
         window.setFrame(NSRect(x: right.maxX - 128, y: right.midY - 42, width: 128, height: 84), display: true)
         let anchor = window.frame
+        let handleFrame = PetDockEdge.right.handle(in: anchor)
         let application = NSApplication.shared
         precondition(application.sendAction(toggle.action!, to: toggle.target, from: toggle))
         precondition(toggle.state == .on)
         try? await Task.sleep(for: .milliseconds(850))
-        precondition(pet.isTucked && window.frame.width == 24 && window.frame.maxX == anchor.maxX)
+        precondition(!pet.isTucked && window.frame == anchor, "Tuck art must not resize the hit region in flight")
+        capture(window, "packing")
+        movePointer(NSPoint(x: anchor.midX, y: anchor.midY))
+        pet.handleHover(true)
+        let reopened = window.frame
+        try? await Task.sleep(for: .milliseconds(760))
+        precondition(!pet.isTucked && window.frame == reopened && reopened.width == 228,
+                     "A canceled tuck must not complete after re-entry")
+        movePointer(NSPoint(x: -100_000, y: -100_000))
+        pet.handleHover(false)
+        try? await Task.sleep(for: .milliseconds(1_700))
+        precondition(pet.isTucked && window.frame == handleFrame)
+        capture(window, "peek")
         var handle = window.frame
         movePointer(NSPoint(x: handle.midX, y: handle.midY))
         pet.handleHover(true)
@@ -107,7 +123,7 @@ import Foundation
         precondition(window.frame.width == 228)
         movePointer(NSPoint(x: -100_000, y: -100_000))
         pet.handleHover(false)
-        try? await Task.sleep(for: .milliseconds(1_050))
+        try? await Task.sleep(for: .milliseconds(1_700))
         precondition(pet.isTucked && window.frame == handle)
         delegate.menuWillOpen(menu)
         precondition(visibility.title == "Show Floating Pet")
@@ -117,9 +133,10 @@ import Foundation
         let low = NSScreen.screens.min { $0.frame.minY < $1.frame.minY }!.visibleFrame
         window.setFrame(NSRect(x: low.midX - 64, y: low.minY, width: 128, height: 84), display: true)
         let bottom = window.frame
+        setReduceMotion(true)
         pet.setEdgeAutoHide(true)
         try? await Task.sleep(for: .milliseconds(850))
-        precondition(pet.isTucked && window.frame.height == 24 && window.frame.minY == bottom.minY,
+        precondition(pet.isTucked && window.frame == PetDockEdge.bottom.handle(in: bottom),
                      "Bottom handle: tucked=\(pet.isTucked), actual \(window.frame), anchor \(bottom), displays \(NSScreen.screens.map(\.frame))")
         handle = window.frame
         movePointer(NSPoint(x: handle.midX, y: handle.midY))
@@ -132,6 +149,16 @@ import Foundation
         precondition(application.sendAction(toggle.action!, to: toggle.target, from: toggle))
         precondition(toggle.state == .off && !pet.isTucked && window.frame == bottom)
         finish(delegate)
+    }
+
+    @MainActor private static func capture(_ window: NSWindow, _ name: String) {
+        guard let folder = ProcessInfo.processInfo.environment["HOURLY_DOCK_SCREENSHOTS"],
+              let view = window.contentView else { return }
+        view.layoutSubtreeIfNeeded()
+        guard let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        try? bitmap.representation(using: .png, properties: [:])?
+            .write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png"))
     }
 
     @MainActor private static func finish(_ delegate: AppDelegate) {

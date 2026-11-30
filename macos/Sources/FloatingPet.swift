@@ -104,7 +104,37 @@ enum PetPrimaryAction: Equatable {
     }
 }
 
-enum PetDockEdge { case left, right, bottom }
+enum PetDockEdge {
+    case left, right, bottom
+
+    func handle(in anchor: NSRect) -> NSRect {
+        switch self {
+        case .left: return NSRect(x: anchor.minX, y: anchor.midY - 24, width: 34, height: 48)
+        case .right: return NSRect(x: anchor.maxX - 34, y: anchor.midY - 24, width: 34, height: 48)
+        case .bottom: return NSRect(x: anchor.midX - 27, y: anchor.minY, width: 54, height: 30)
+        }
+    }
+
+    func towardEdge(_ distance: CGFloat) -> CGSize {
+        switch self {
+        case .left: return CGSize(width: -distance, height: 0)
+        case .right: return CGSize(width: distance, height: 0)
+        case .bottom: return CGSize(width: 0, height: distance)
+        }
+    }
+}
+
+fileprivate struct PetTuck {
+    let edge: PetDockEdge
+    let start: Date
+    let pose: DonkeyPose
+}
+
+fileprivate struct PetReveal {
+    let edge: PetDockEdge
+    let start: Date
+    let handleCenter: CGPoint
+}
 
 @MainActor final class FloatingPetModel: ObservableObject {
     // Trigger a fresh SwiftUI rendering when the shared language changes.
@@ -127,6 +157,8 @@ enum PetDockEdge { case left, right, bottom }
     @Published fileprivate var petOnRight = false
     @Published fileprivate var petOnBottom = false
     @Published fileprivate var dockEdge: PetDockEdge?
+    @Published fileprivate var tucking: PetTuck?
+    @Published fileprivate var revealing: PetReveal?
     fileprivate var dragging = false
     var onTogglePause: (() -> Void)?
     var onEnableTracking: (() -> Void)?
@@ -159,13 +191,17 @@ private final class PetPanel: NSPanel {
     private var tuckedAnchor: NSRect?
     private var hideTask: Task<Void, Never>?
     private var exitTask: Task<Void, Never>?
+    private var revealTask: Task<Void, Never>?
     private let pointerLocation: () -> NSPoint
+    private let reduceMotion: () -> Bool
     var isTucked: Bool { tuckedAnchor != nil }
     var edgeAutoHide: Bool { UserDefaults.standard.object(forKey: Self.edgeHideKey) as? Bool ?? true }
 
-    init(model: FloatingPetModel, pointerLocation: @escaping () -> NSPoint = { NSEvent.mouseLocation }) {
+    init(model: FloatingPetModel, pointerLocation: @escaping () -> NSPoint = { NSEvent.mouseLocation },
+         reduceMotion: @escaping () -> Bool = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }) {
         self.model = model
         self.pointerLocation = pointerLocation
+        self.reduceMotion = reduceMotion
         let frame = NSRect(origin: .zero, size: NSSize(width: 128, height: 84))
         let panel = PetPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isFloatingPanel = true
@@ -210,14 +246,15 @@ private final class PetPanel: NSPanel {
     }
 
     override func close() {
-        hideTask?.cancel()
+        cancelEdgeHide()
+        endReveal()
         exitTask?.cancel()
         super.close()
     }
 
     func setEdgeAutoHide(_ enabled: Bool) {
         UserDefaults.standard.set(enabled, forKey: Self.edgeHideKey)
-        hideTask?.cancel()
+        cancelEdgeHide()
         if enabled { scheduleEdgeHide() }
         else { restoreFromEdge() }
     }
@@ -225,11 +262,12 @@ private final class PetPanel: NSPanel {
     private func resize(_ open: Bool) {
         guard let panel = window else { return }
         if open {
-            hideTask?.cancel()
+            cancelEdgeHide()
             guard panel.frame.size == collapsed else { return }
             placeExpanded(anchoredAt: panel.frame)
         } else {
             guard !isTucked else { return }
+            endReveal()
             defer { scheduleEdgeHide() }
             guard panel.frame.size != collapsed else { panel.hasShadow = false; return }
             let old = panel.frame
@@ -266,7 +304,8 @@ private final class PetPanel: NSPanel {
         if dragOrigin == nil {
             dragOrigin = panel.frame.origin
             model.dragging = true
-            hideTask?.cancel()
+            cancelEdgeHide()
+            endReveal()
             exitTask?.cancel()
         }
         guard let origin = dragOrigin else { return }
@@ -309,12 +348,10 @@ private final class PetPanel: NSPanel {
         if inside {
             guard panel.frame.contains(pointerLocation()) else { return }
             exitTask?.cancel()
-            hideTask?.cancel()
+            cancelEdgeHide()
             model.hovered = true
-            if let anchor = tuckedAnchor {
-                tuckedAnchor = nil
-                model.dockEdge = nil
-                placeExpanded(anchoredAt: anchor)
+            if isTucked {
+                revealDockedDetails()
             } else { resize(true) }
             return
         }
@@ -331,12 +368,36 @@ private final class PetPanel: NSPanel {
     }
 
     private func openDockedDetails() {
-        guard let anchor = tuckedAnchor else { return }
-        hideTask?.cancel()
+        guard isTucked else { return }
         model.pinned = true
+        revealDockedDetails()
+    }
+
+    private func revealDockedDetails() {
+        guard let anchor = tuckedAnchor, let panel = window, let edge = model.dockEdge else { return }
+        let handle = panel.frame
         tuckedAnchor = nil
         model.dockEdge = nil
         placeExpanded(anchoredAt: anchor)
+        guard !reduceMotion() else { return }
+        // Hit testing uses the final frame immediately. Only its artwork moves.
+        let center = CGPoint(x: handle.midX - panel.frame.minX, y: panel.frame.maxY - handle.midY)
+        endReveal()
+        model.revealing = PetReveal(edge: edge, start: .now, handleCenter: center)
+        revealTask = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(240)) } catch { return }
+            self?.model.revealing = nil
+        }
+    }
+
+    private func endReveal() {
+        revealTask?.cancel()
+        if model.revealing != nil { model.revealing = nil }
+    }
+
+    private func cancelEdgeHide() {
+        hideTask?.cancel()
+        if model.tucking != nil { model.tucking = nil }
     }
 
     private func restoreFromEdge() {
@@ -347,7 +408,7 @@ private final class PetPanel: NSPanel {
     }
 
     private func scheduleEdgeHide(after delay: Duration = .milliseconds(650)) {
-        hideTask?.cancel()
+        cancelEdgeHide()
         guard edgeAutoHide, !isTucked, !model.pinned, !model.dragging,
               let panel = window, panel.frame.size == collapsed,
               dockingEdge(for: panel.frame) != nil else { return }
@@ -358,17 +419,18 @@ private final class PetPanel: NSPanel {
                   panel.frame.size == self.collapsed, !panel.frame.contains(self.pointerLocation()),
                   let (edge, _) = self.dockingEdge(for: panel.frame) else { return }
             let anchor = panel.frame
-            let tab: NSRect
-            switch edge {
-            case .left: tab = NSRect(x: anchor.minX, y: anchor.midY - 24, width: 24, height: 48)
-            case .right: tab = NSRect(x: anchor.maxX - 24, y: anchor.midY - 24, width: 24, height: 48)
-            case .bottom: tab = NSRect(x: anchor.midX - 24, y: anchor.minY, width: 48, height: 24)
+            if !self.reduceMotion() {
+                let now = Date.now
+                let pose = DonkeyPose.forTime(now.timeIntervalSinceReferenceDate, mood: self.model.status.mood, reducedMotion: false)
+                self.model.tucking = PetTuck(edge: edge, start: now, pose: pose)
+                do { try await Task.sleep(for: .milliseconds(720)) } catch { return }
+                self.model.tucking = nil
             }
-            // Both revealed layouts contain the handle. Swap once after the
-            // dwell, with no slide or fade through the pointer's hit region.
+            guard panel.isVisible, panel.frame == anchor, !self.model.hovered, !self.model.pinned,
+                  !self.model.dragging, !anchor.contains(self.pointerLocation()) else { return }
             self.tuckedAnchor = anchor
             self.model.dockEdge = edge
-            panel.setFrame(tab, display: true)
+            panel.setFrame(edge.handle(in: anchor), display: true)
         }
     }
 
@@ -421,11 +483,11 @@ enum DonkeyMood: Equatable { case neutral, work, rest, sleep }
 /// one still image, so Reduce Motion does not hide any controls or data.
 enum DonkeyPose: Hashable, CaseIterable {
     case neutral, typingUp, typingDown, lookLeft, lookRight, worried
-    case resting, coffee, phone, sleep
+    case resting, coffee, phone, sleep, packed
 
     var mood: DonkeyMood {
         switch self {
-        case .neutral: return .neutral
+        case .neutral, .packed: return .neutral
         case .typingUp, .typingDown, .lookLeft, .lookRight, .worried: return .work
         case .resting, .coffee, .phone: return .rest
         case .sleep: return .sleep
@@ -589,7 +651,35 @@ enum DonkeyArtwork {
 
     static func image(pose: DonkeyPose) -> NSImage? { frames[pose] }
 
+    // Reuse the mascot's own face and laptop in the edge handle.
+    static let dockHead = dockPart(from: .neutral, group: "donkey-bob", removing: 4, viewBox: "49 2 44 59")
+    static let dockLaptop = dockPart(from: .packed, group: "donkey-work-props", removing: 0, viewBox: "88 35 40 30")
+
+    private static func dockPart(from pose: DonkeyPose, group: String, removing leading: Int, viewBox: String) -> NSImage? {
+        guard let document = drawing(pose),
+              let root = document.rootElement(),
+              let part = root.children?.compactMap({ $0 as? XMLElement }).first(where: {
+                  $0.attribute(forName: "class")?.stringValue == group
+              }) else { return nil }
+        part.children?.prefix(leading).forEach { $0.detach() }
+        if group == "donkey-bob" {
+            part.children?.compactMap { $0 as? XMLElement }.filter {
+                $0.attribute(forName: "class")?.stringValue == "donkey-hoof"
+            }.forEach { $0.detach() }
+        }
+        root.children?.filter { $0 !== part }.forEach { $0.detach() }
+        let size = viewBox.split(separator: " ")
+        root.attribute(forName: "viewBox")?.stringValue = viewBox
+        root.attribute(forName: "width")?.stringValue = String(size[2])
+        root.attribute(forName: "height")?.stringValue = String(size[3])
+        return NSImage(data: document.xmlData)
+    }
+
     private static func render(_ pose: DonkeyPose) -> NSImage? {
+        drawing(pose).flatMap { NSImage(data: $0.xmlData) }
+    }
+
+    private static func drawing(_ pose: DonkeyPose) -> XMLDocument? {
         guard let document = try? XMLDocument(xmlString: source, options: []) else { return nil }
         let all = ["donkey-face-neutral", "donkey-face-work", "donkey-work-props", "donkey-work-worry",
                    "donkey-face-rest", "donkey-rest-props", "donkey-rest-coffee", "donkey-rest-phone",
@@ -603,6 +693,7 @@ enum DonkeyArtwork {
         case .coffee: visible = ["donkey-face-rest", "donkey-rest-coffee"]
         case .phone: visible = ["donkey-face-rest", "donkey-rest-phone"]
         case .sleep: visible = ["donkey-face-sleep", "donkey-sleep-props"]
+        case .packed: visible = ["donkey-face-neutral", "donkey-work-props"]
         }
         for name in all where !visible.contains(name) {
             // AppKit's SVG renderer ignores CSS display/visibility on some
@@ -610,9 +701,13 @@ enum DonkeyArtwork {
             guard let nodes = try? document.nodes(forXPath: "//*[@class='\(name)']") else { return nil }
             nodes.forEach { $0.detach() }
         }
-        if pose == .sleep {
+        if pose == .sleep || pose == .packed {
             guard let nodes = try? document.nodes(forXPath: "//*[@class='donkey-table']") else { return nil }
             nodes.forEach { $0.detach() }
+        }
+        if pose == .packed,
+           let props = (try? document.nodes(forXPath: "//*[@class='donkey-work-props']"))?.first {
+            props.children?.compactMap { $0 as? XMLElement }.dropFirst(3).forEach { $0.detach() }
         }
         if pose == .typingDown,
            let hoof = (try? document.nodes(forXPath: "//*[@class='donkey-hoof']"))?.first as? XMLElement,
@@ -626,7 +721,71 @@ enum DonkeyArtwork {
                 face.addAttribute(transform)
             }
         }
-        return NSImage(data: document.xmlData)
+        return document
+    }
+}
+
+private struct PetDockBadge: View {
+    let edge: PetDockEdge
+
+    var body: some View {
+        let layout = edge == .bottom ? AnyLayout(HStackLayout(spacing: 1)) : AnyLayout(VStackLayout(spacing: -1))
+        layout {
+            if let head = DonkeyArtwork.dockHead {
+                Image(nsImage: head).resizable().aspectRatio(contentMode: .fit).frame(width: 22, height: 26)
+            }
+            if let laptop = DonkeyArtwork.dockLaptop {
+                Image(nsImage: laptop).resizable().aspectRatio(contentMode: .fit).frame(width: 21, height: 14)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.22)))
+        .accessibilityHidden(true)
+    }
+}
+
+private func easeProgress(_ elapsed: TimeInterval, after start: TimeInterval = 0, duration: TimeInterval) -> Double {
+    let amount = min(max((elapsed - start) / duration, 0), 1)
+    return amount * amount * (3 - 2 * amount)
+}
+
+private struct PetTuckingScene: View {
+    let motion: PetTuck
+
+    var body: some View {
+        TimelineView(.animation) { timeline in
+            GeometryReader { geometry in
+                let bounds = CGRect(origin: .zero, size: geometry.size)
+                let handle = motion.edge.handle(in: bounds)
+                // SwiftUI y increases down; the panel's y increases up.
+                let center = CGPoint(x: handle.midX, y: bounds.height - handle.midY)
+                let elapsed = timeline.date.timeIntervalSince(motion.start)
+                let pack = easeProgress(elapsed, duration: 0.23)
+                let slide = easeProgress(elapsed, after: 0.23, duration: 0.39)
+                let badge = easeProgress(elapsed, after: 0.42, duration: 0.20)
+                let outset = motion.edge.towardEdge(12)
+                ZStack {
+                    DonkeyPoseArtwork(pose: motion.pose)
+                        .frame(width: 88, height: 46)
+                        .position(x: bounds.midX, y: 27)
+                        .opacity(1 - pack)
+                    DonkeyPoseArtwork(pose: .packed)
+                        .frame(width: 88, height: 46)
+                        .scaleEffect(1 - 0.45 * slide)
+                        .rotationEffect(.degrees(-5 * sin(.pi * slide)))
+                        .position(x: bounds.midX + (center.x + outset.width - bounds.midX) * slide,
+                                  y: 27 + (center.y + outset.height - 27) * slide - 4 * sin(.pi * slide))
+                        .opacity(pack * (1 - badge))
+                    PetDockBadge(edge: motion.edge)
+                        .frame(width: handle.width, height: handle.height)
+                        .position(center)
+                        .opacity(badge)
+                }
+                .clipped()
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
 
@@ -712,41 +871,63 @@ private struct FloatingPetView: View {
     .transition(.opacity)
     }
 
+    private var expandedContent: some View {
+        VStack(spacing: 3) {
+            if model.petOnBottom {
+                expandedDetails
+                Spacer(minLength: 0)
+                expandedHeader
+                Color.clear.frame(height: 31)
+            } else {
+                expandedHeader
+                expandedDetails
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private var card: some View {
+        RoundedRectangle(cornerRadius: 16).fill(.regularMaterial)
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(coral.opacity(0.45), lineWidth: 1))
+    }
+
     var body: some View {
-        VStack(spacing: isOpen ? 3 : 0) {
+        VStack(spacing: 0) {
             if let edge = model.dockEdge {
                 Button(action: onDockClick) {
-                    Image(systemName: edge == .left ? "chevron.right" : edge == .right ? "chevron.left" : "chevron.up")
-                        .font(.system(size: 12, weight: .semibold))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(coral.opacity(0.55)))
-                        .contentShape(Rectangle())
+                    PetDockBadge(edge: edge).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(petText("展开浮窗", "Expand Floating Pet"))
                 .help(petText("移入鼠标展开浮窗", "Hover to expand the floating pet"))
+            } else if let tuck = model.tucking, !reduceMotion {
+                PetTuckingScene(motion: tuck)
             } else if isOpen {
-                if model.petOnBottom {
-                    expandedDetails
-                    Spacer(minLength: 0)
-                    expandedHeader
-                    Color.clear.frame(height: 31)
+                if let reveal = model.revealing, !reduceMotion {
+                    TimelineView(.animation) { timeline in
+                        let progress = easeProgress(timeline.date.timeIntervalSince(reveal.start), duration: 0.22)
+                        let handleSize = reveal.edge.handle(in: .zero).size
+                        expandedContent.opacity(progress)
+                            .background {
+                                card.opacity(progress).offset(reveal.edge.towardEdge(8 * (1 - progress)))
+                            }
+                            .overlay {
+                                PetDockBadge(edge: reveal.edge)
+                                    .frame(width: handleSize.width, height: handleSize.height)
+                                    .position(reveal.handleCenter)
+                                    .opacity(1 - progress)
+                                    .allowsHitTesting(false)
+                            }
+                            .clipped()
+                    }
                 } else {
-                    expandedHeader
-                    expandedDetails
+                    expandedContent.background { card }
                 }
             } else {
                 petButton.padding(.top, 4)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background {
-            if isOpen {
-                RoundedRectangle(cornerRadius: 16).fill(.regularMaterial)
-                    .overlay(RoundedRectangle(cornerRadius: 16).stroke(coral.opacity(0.45), lineWidth: 1))
-            }
-        }
         // Use the whole window as the hover target. Rounded corners shrink
         // the hit area and can repeatedly trigger enter/exit during resize.
         .contentShape(Rectangle())
