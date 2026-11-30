@@ -28,6 +28,13 @@ DEFAULTS = {"annual_salary": None, "salary_history": [], "currency": "USD", "tim
             "screen_alert_enabled": True, "screen_alert_hours": 4, "screen_alerts": []}
 
 
+class UnknownTimezoneChangeError(ValueError):
+    """Changing the timezone would silently move confirmed unknown spans."""
+
+
+UNKNOWN_TIMEZONE_ERROR = "已有未知时段确认，请先逐条撤销这些确认，再修改时区。"
+
+
 def resolve_local_adapter(settings, directory):
     """Move only the former project-local default; preserve user-chosen scripts.
 
@@ -334,10 +341,23 @@ class Store:
 
     def save_settings(self, patch):
         with self.lock:
-            value = resolve_local_adapter(validate_settings(patch, self.settings(), directory=self.path), self.path)
+            previous = self.settings()
+            value = resolve_local_adapter(validate_settings(patch, previous, directory=self.path), self.path)
+            self.check_unknown_timezone_change(previous["timezone"], value["timezone"])
             self._set("settings", value)
             self.db.commit()
             return value
+
+    def check_unknown_timezone_change(self, previous, proposed):
+        """Do not silently remap confirmed wall-clock spans to new instants."""
+        if previous == proposed:
+            return
+        with self.lock:
+            rows = self.db.execute("SELECT payload FROM manual_entries WHERE payload LIKE ?",
+                                   ('%"unknown_corrections"%',))
+            for (payload,) in rows:
+                if json.loads(payload).get("unknown_corrections"):
+                    raise UnknownTimezoneChangeError(UNKNOWN_TIMEZONE_ERROR)
 
     def manual_entries(self):
         with self.lock:
@@ -359,6 +379,12 @@ class Store:
                     revision = entry.pop("edit_revision", None)
                     if revision is not None and revision != hashlib.sha256((old[0] if old else "").encode()).hexdigest():
                         raise ValueError("当天记录已发生变化，请重新读取后再修正")
+                    # Local unknown resolutions are independent of the usual
+                    # day editor and must survive subsequent manual saves.
+                    if previous and previous.get("unknown_corrections"):
+                        if entry["kind"] == "daily_total":
+                            raise ValueError("请先撤销当天的未知时段修正，再使用每日总时长")
+                        entry["unknown_corrections"] = previous["unknown_corrections"]
                     present_tail = entry.pop("_present_tail", None)
                     if entry["kind"] == "intervals_override":
                         if old and previous["kind"] != "intervals_override":
@@ -402,13 +428,50 @@ class Store:
         day = _manual_date(day).isoformat()
         with self.lock:
             with self.db:
+                current = self.db.execute("SELECT payload FROM manual_entries WHERE date=?", (day,)).fetchone()
+                corrections = json.loads(current[0]).get("unknown_corrections", []) if current else []
                 backup = self.db.execute("SELECT payload FROM manual_override_backups WHERE date=?", (day,)).fetchone()
                 if backup:
-                    self.db.execute("UPDATE manual_entries SET payload=? WHERE date=?", (backup[0], day))
+                    restored = json.loads(backup[0])
+                    # A separate correction may have been added or removed
+                    # since the ordinary day-override backup was created.
+                    restored.pop("unknown_corrections", None)
+                    if corrections:
+                        restored["unknown_corrections"] = corrections
+                    if restored["kind"] == "intervals" and not restored["intervals"] and not restored["note"] and not corrections:
+                        self.db.execute("DELETE FROM manual_entries WHERE date=?", (day,))
+                    else:
+                        self.db.execute("UPDATE manual_entries SET payload=? WHERE date=?",
+                                        (json.dumps(restored, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")), day))
                     self.db.execute("DELETE FROM manual_override_backups WHERE date=?", (day,))
+                elif corrections:
+                    preserved = {"date": day, "kind": "intervals", "note": "", "intervals": [],
+                                 "unknown_corrections": corrections}
+                    self.db.execute("UPDATE manual_entries SET payload=? WHERE date=?",
+                                    (json.dumps(preserved, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")), day))
                 else:
                     self.db.execute("DELETE FROM manual_entries WHERE date=?", (day,))
             return self.manual_entries()
+
+    def set_unknown_corrections(self, day, corrections, precommit=None):
+        """Update just one day's independently undoable unknown resolutions."""
+        day = _manual_date(day).isoformat()
+        with self.lock, self.db:
+            row = self.db.execute("SELECT payload FROM manual_entries WHERE date=?", (day,)).fetchone()
+            entry = json.loads(row[0]) if row else {"date": day, "kind": "intervals", "note": "", "intervals": []}
+            if entry["kind"] == "daily_total":
+                raise ValueError("当天使用每日总时长估算，请先撤销估算再修正未知时段")
+            if corrections:
+                entry["unknown_corrections"] = corrections
+            else:
+                entry.pop("unknown_corrections", None)
+            if not corrections and entry["kind"] == "intervals" and not entry["intervals"] and not entry["note"]:
+                self.db.execute("DELETE FROM manual_entries WHERE date=?", (day,))
+            else:
+                payload = json.dumps(entry, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":"))
+                self.db.execute("INSERT INTO manual_entries(date,payload) VALUES (?,?) ON CONFLICT(date) DO UPDATE SET payload=excluded.payload", (day, payload))
+            if precommit is not None:
+                precommit()
 
     def record(self, ts, state):
         if state not in ("connected", "disconnected", "unknown") or not math.isfinite(ts):
@@ -477,6 +540,13 @@ class Store:
             rows = self.db.execute("SELECT ts,state FROM observations WHERE ts>=? AND ts<=? ORDER BY ts DESC,id DESC",
                                    (since, until)).fetchall()
             return [{"ts": t, "state": state} for t, state in rows]
+
+    def has_samples_after_before(self, sequence, cutoff):
+        """Whether an observation arriving after a snapshot predates its boundary."""
+        with self.lock:
+            row = self.db.execute("SELECT 1 FROM observations WHERE id>? AND ts<? LIMIT 1",
+                                  (sequence, cutoff)).fetchone()
+            return row is not None
 
     def sync_status(self):
         with self.lock:

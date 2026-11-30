@@ -70,7 +70,7 @@ class RateStatusTests(unittest.TestCase):
 
     def test_known_disconnected_day_earns_salary_without_dividing_by_zero(self):
         rows = observations("2026-11-12T09:00", "2026-11-12T10:00", "disconnected")
-        for samples, expected_income in [([], 0), (rows, 800)]:
+        for samples, expected_income in [([], 800), (rows, 800)]:
             with self.subTest(samples=bool(samples)):
                 result = summarize(samples, SETTINGS, "today", stamp("2026-11-12T21:00"))
                 self.assertEqual(result["rate_status"], "no_work")

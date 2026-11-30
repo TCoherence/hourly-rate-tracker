@@ -31,8 +31,22 @@ def build():
     payload = json.dumps(snapshots, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
     bridge = """
 const demoSnapshots = SNAPSHOTS;
+// The standalone preview has no service or personal data. Keep its display
+// controls functional entirely in memory, including language and privacy.
+const demoDisplay = {numbers_hidden:false,time_hidden:false,language:'system',language_initialized:false,revision:0,numbers_revision:0,time_revision:0,epoch:'00000000000000000000000000000000'};
 window.fetch = async function(url, options) {
   const q = new URL(url, 'http://127.0.0.1');
+  if (q.pathname === '/api/session') return {ok:true,status:200,json:async()=>({csrf_token:'offline-demo'})};
+  if (q.pathname === '/api/display-preferences') {
+    if (options && options.method === 'POST') {
+      const p = JSON.parse(options.body || '{}');
+      for (const k of ['numbers_hidden','time_hidden']) if (typeof p[k] === 'boolean') { demoDisplay[k] = p[k]; demoDisplay[k === 'numbers_hidden' ? 'numbers_revision' : 'time_revision']++; }
+      if (['system','zh','en'].includes(p.language)) { demoDisplay.language=p.language; demoDisplay.language_initialized=true; }
+      if (!demoDisplay.language_initialized && ['system','zh','en'].includes(p.initialize_language)) { demoDisplay.language=p.initialize_language; demoDisplay.language_initialized=true; }
+      demoDisplay.revision++;
+    }
+    return {ok:true,status:200,json:async()=>({...demoDisplay})};
+  }
   if ((!options || !options.method || options.method === 'GET') && q.pathname === '/api/dashboard') {
     const value = demoSnapshots[q.searchParams.get('period') || 'week'];
     return {ok:true,status:200,json:async()=>value};

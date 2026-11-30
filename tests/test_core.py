@@ -37,13 +37,14 @@ def observations(start, end, state="connected", step=30):
 
 
 class CoreTests(unittest.TestCase):
-    def test_normal_workday_matches_theoretical_and_only_observed_income(self):
+    def test_year_counts_fixed_pay_for_unknown_and_observed_workdays(self):
         rows = observations("2026-11-09T09:00", "2026-11-09T17:00")
         result = summarize(rows, SETTINGS, "year", stamp("2026-11-09T18:00"))
         self.assertAlmostEqual(result["theoretical_rate"], 100)
-        self.assertAlmostEqual(result["income"], 800)
+        self.assertAlmostEqual(result["income"], 223 * 800)
         self.assertAlmostEqual(result["work_hours"], 8)
-        self.assertAlmostEqual(result["actual_rate"], 100)
+        self.assertAlmostEqual(result["actual_rate"], 223 * 100)
+        self.assertGreater(result["unknown_hours"], 0)
         self.assertLess(result["coverage_percent"], 1)
         self.assertGreater(result["scheduled_hours"], 1000)
 
@@ -79,7 +80,7 @@ class CoreTests(unittest.TestCase):
     def test_no_samples_and_zero_connected_never_produce_infinity(self):
         result = summarize([], SETTINGS, "today", stamp("2026-11-09T17:00"))
         self.assertIsNone(result["actual_rate"])
-        self.assertEqual(result["income"], 0)
+        self.assertEqual(result["income"], 800)
         self.assertEqual(result["coverage_percent"], 0)
         self.assertEqual(result["timeline"][0]["state"], "unknown")
         rows = observations("2026-11-09T09:00", "2026-11-09T17:00", "disconnected")
@@ -190,43 +191,45 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(default["income"], result["income"])
         self.assertEqual(default["actual_rate"], result["actual_rate"])
 
-    def test_multiple_days_include_disconnected_days_but_not_unknown_days(self):
+    def test_multiple_days_include_unknown_and_disconnected_paid_days(self):
         rows = observations("2026-11-09T20:00", "2026-11-09T21:00")
         rows += observations("2026-11-10T20:00", "2026-11-10T21:00", "disconnected")
         rows += observations("2026-11-11T09:00", "2026-11-11T15:00", "unknown")
         rows += observations("2026-11-12T20:00", "2026-11-12T22:00")
         result = summarize(rows, SETTINGS, "week", stamp("2026-11-12T22:00"))
         self.assertEqual(result["recorded_days"], 3)
-        self.assertEqual(result["income"], 2400)
+        self.assertEqual(result["income"], 3200)
         self.assertEqual(result["work_hours"], 3)
-        self.assertEqual(result["actual_rate"], 800)
+        self.assertAlmostEqual(result["actual_rate"], 3200 / 3)
         days = {day["date"]: day for day in result["days"]}
         self.assertEqual(days["2026-11-10"]["income"], 800)
         self.assertIsNone(days["2026-11-10"]["actual_rate"])
         self.assertEqual(days["2026-11-10"]["rate_status"], "no_work")
-        self.assertEqual(days["2026-11-11"]["income"], 0)
+        self.assertEqual(days["2026-11-11"]["income"], 800)
+        self.assertEqual(days["2026-11-11"]["unknown_hours"], 24)
         self.assertEqual(days["2026-11-11"]["rate_status"], "no_records")
 
-    def test_midnight_endpoint_does_not_credit_an_unobserved_second_day(self):
+    def test_midnight_endpoint_leaves_second_day_unknown_but_paid(self):
         rows = observations("2026-11-09T23:59:30", "2026-11-10T00:00")
         result = summarize(rows, SETTINGS, "week", stamp("2026-11-10T01:00"))
         self.assertEqual(result["recorded_days"], 1)
-        self.assertEqual(result["income"], 800)
+        self.assertEqual(result["income"], 1600)
         days = {day["date"]: day for day in result["days"]}
-        self.assertEqual(days["2026-11-10"]["income"], 0)
+        self.assertEqual(days["2026-11-10"]["income"], 800)
         self.assertEqual(days["2026-11-10"]["rate_status"], "no_records")
         point_only = summarize(rows[-1:], SETTINGS, "today", stamp("2026-11-10T01:00"))
         self.assertEqual(point_only["recorded_days"], 0)
-        self.assertEqual(point_only["income"], 0)
+        self.assertEqual(point_only["income"], 800)
+        self.assertIsNone(point_only["actual_rate"])
 
     def test_weekend_work_adds_hours_without_additional_fixed_income(self):
         weekend = observations("2026-11-14T14:00", "2026-11-14T16:00")
         rows = observations("2026-11-13T09:00", "2026-11-13T17:00") + weekend
         result = summarize(rows, SETTINGS, "week", stamp("2026-11-14T18:00"))
         self.assertEqual(result["recorded_days"], 2)
-        self.assertEqual(result["income"], 800)
+        self.assertEqual(result["income"], 4000)
         self.assertEqual(result["work_hours"], 10)
-        self.assertEqual(result["actual_rate"], 80)
+        self.assertEqual(result["actual_rate"], 400)
         today = summarize(weekend, SETTINGS, "today", stamp("2026-11-14T18:00"))
         self.assertEqual(today["income"], 0)
         self.assertEqual(today["actual_rate"], 0)
@@ -237,8 +240,10 @@ class CoreTests(unittest.TestCase):
         result = summarize(rows, SETTINGS, "rolling_year", stamp("2026-11-12T12:00"))
         self.assertEqual(result["recorded_days"], 1)
         self.assertEqual(result["work_hours"], 0.5)
-        self.assertEqual(result["income"], 800)
-        self.assertEqual(result["actual_rate"], 1600)
+        self.assertEqual(result["income"], 262 * 800)
+        self.assertEqual(result["actual_rate"], 262 * 1600)
+        self.assertEqual(result["period_days"][0]["income"], 800)
+        self.assertEqual(sum(day["income"] for day in result["period_days"]), result["income"])
 
     def test_period_starts_monday_quarter_half_and_year(self):
         now = stamp("2026-11-10T12:00")
@@ -261,7 +266,7 @@ class CoreTests(unittest.TestCase):
         result = summarize(rows, SETTINGS, "rolling_year", stamp("2025-11-10T08:00"))
         self.assertEqual(result["work_hours"], 16)
         # 2024 has 262 Monday–Friday days; 2025 has 261.
-        self.assertAlmostEqual(result["income"], SETTINGS["annual_salary"] / 262 + SETTINGS["annual_salary"] / 261)
+        self.assertAlmostEqual(result["income"], 37 * SETTINGS["annual_salary"] / 262 + 224 * SETTINGS["annual_salary"] / 261)
 
     def test_leap_year_heatmap_has_february_29(self):
         result = summarize([], SETTINGS, "year", stamp("2024-11-10T12:00"))

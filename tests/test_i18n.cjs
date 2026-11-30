@@ -78,3 +78,54 @@ test("system changes, cross-tab changes and unavailable storage are handled", ()
   assert.equal(p.window.hourlyI18n.language(), "zh");
   assert.equal(p.window.hourlyI18n.setPreference("invalid"), false);
 });
+
+test("an untouched browser does not claim the shared system default during migration", () => {
+  const p = page(); const updates = [];
+  p.window.hourlyDisplayPreferences = { update: value => { updates.push(value); return Promise.resolve({language:"system"}); } };
+  p.ready();
+  p.windowHandlers["hourly:display-preferences"]({detail:{language:"system",language_initialized:false}});
+  p.windowHandlers["hourly:display-preferences"]({detail:{language:"system",language_initialized:false}});
+  assert.equal(updates.length, 0);
+  assert.equal(p.store.has("hourly-rate-language"), false);
+  const system = page({saved:"system"});
+  system.window.hourlyDisplayPreferences = { update: value => { updates.push(value); return Promise.resolve({language:"system"}); } };
+  system.ready();
+  system.windowHandlers["hourly:display-preferences"]({detail:{language:"system",language_initialized:false}});
+  assert.equal(updates.length, 0);
+});
+
+test("an explicit existing language migrates once, then the shared choice updates the actual UI", async () => {
+  const p = page({locale:"en-US", saved:"zh"}); const updates = [];
+  p.window.hourlyDisplayPreferences = { update: value => { updates.push(value); return Promise.resolve({language:"zh",language_initialized:true}); } };
+  p.ready();
+  p.windowHandlers["hourly:display-preferences"]({detail:{language:"system",language_initialized:false}});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].initialize_language, "zh");
+  assert.equal(p.label.nodeValue, "  设置  ");
+  p.windowHandlers["hourly:display-preferences"]({detail:{language:"en",language_initialized:true}});
+  assert.equal(p.window.hourlyI18n.preference(), "en");
+  assert.equal(p.label.nodeValue, "  Settings  ");
+  assert.equal(p.control.value, "en");
+});
+
+test("rapid language changes ignore stale responses and notify on local-only failure", async () => {
+  const p = page(); const pending = []; const alerts = [];
+  p.window.alert = text => alerts.push(text);
+  p.window.hourlyDisplayPreferences = { update: value => new Promise((resolve, reject) => pending.push({value,resolve,reject})) };
+  p.ready();
+  p.window.hourlyI18n.setPreference("zh");
+  p.window.hourlyI18n.setPreference("en");
+  pending[0].resolve({language:"zh",language_initialized:true});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(p.window.hourlyI18n.preference(), "en");
+  pending[1].resolve({language:"en",language_initialized:true});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(p.label.nodeValue, "  Settings  ");
+  p.window.hourlyI18n.setPreference("zh");
+  pending[2].reject(Error("offline"));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(p.window.hourlyI18n.preference(), "zh");
+  assert.equal(alerts.length, 1);
+  assert.match(alerts[0], /无法同步/);
+});

@@ -126,7 +126,7 @@ class SleepCoreTests(unittest.TestCase):
         result = summary([event], now='2037-11-14T01:00', period='week')
         days = {x['date']: x for x in result['days']}
         self.assertEqual(result['sleep_estimated_hours'], 1)
-        self.assertEqual(result['income'], 800)
+        self.assertEqual(result['income'], 4000)
         self.assertEqual(days['2037-11-13']['sleep_estimated_hours'], 0.5)
         self.assertEqual(days['2037-11-14']['sleep_estimated_hours'], 0.5)
         self.assertEqual(days['2037-11-14']['income'], 0)

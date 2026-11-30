@@ -4,11 +4,15 @@
 
 这是菜单栏与桌面浮窗的本机开发预览。浮窗支持查看今日时薪和工时、暂停或恢复计时；仪表盘复用现有本机服务与数据。退出浮窗应用不会停止可能被其他窗口使用的后台采集，也不会自动更改登录启动设置。
 
+隐藏浮窗后，点击屏幕顶栏的小驴图标并选择“显示浮窗”即可找回。隐藏只影响显示，不会暂停计时；菜单也提供暂停或恢复。退出浮窗应用不会停止后台，若要停止后台，请使用现有的停止工具。网页设置中的登录启动只控制后台，不会让浮窗自动出现。
+
 小驴收起时没有整块底色；悬停或点击可展开操作，夜间自动暂停时会睡觉。动画遵循系统的“减少动态效果”设置。
+
+把小驴拖到屏幕左侧、右侧或底部，移开鼠标后会缩成一个把手。悬停在把手上可向屏幕内展开，也可从顶栏小驴菜单选“显示浮窗”找回。菜单中的“靠边自动隐藏”可以关闭此行为，“设置…”会直接打开仪表盘设置。
 
 在项目根目录执行 `./macos/build-local.sh --output /tmp/hourly-rate-preview` 可构建预览；此方式运行时需要本机 Python 3.10 或更新版本。若另有已准备好的可重定位 Python 运行时，可添加 `--runtime /你的/Python/目录`；目录须包含可执行的 `bin/python3` 和标准库，构建脚本不会自行下载。
 
-浮窗和内置仪表盘默认隐藏敏感数字及时间，可分别选择显示；它们的隐私偏好与其他浏览器独立。原生界面语言跟随系统，网页语言可在网页内单独切换。目前仅在 Apple Silicon 上测试，尚未完成签名、公证、商店上架或 Intel 验证。
+浮窗、内置仪表盘和已授权的本机浏览器共享金额、时间的显示开关，显示也会同步到其他打开的界面。每次后台重启或连接失效时两项默认隐藏。语言选择也会同步并在重启后保留；跟随系统时各界面采用本机或浏览器的语言偏好。目前仅在 Apple Silicon 上测试，尚未完成签名、公证、商店上架或 Intel 验证。
 
 预览版的内嵌页面尚未完成真实 WebKit 的授权跨重启、文件导入导出和真实多屏拖拽验证；备份或恢复重要数据时，建议暂时使用现有浏览器页面。应用包可包含独立运行环境，但尚未在没有 Python 的另一台 Mac 上验证。
 
@@ -35,6 +39,15 @@ Intel support and distribution signing/notarization are not yet verified.
 The compact pet has a transparent background; hover or click to expand it.
 Nighttime automatic pauses use a sleeping state, and animations respect the
 system's Reduce Motion preference.
+After hiding the pet, use the donkey icon in the menu bar and choose Show
+Floating Pet to bring it back. Hiding only changes visibility; use the menu
+to pause or resume tracking. Quitting the floating app does not stop the
+background service; use the existing stop command when you want it to stop.
+The dashboard login setting starts only the background service, not the pet.
+Drag the pet to the left, right, or bottom of a display to tuck it into a small
+handle when the pointer leaves. Hover over the handle to expand inward, or use
+Show Floating Pet in the menu bar. Toggle Auto-hide at Screen Edge in that menu
+to disable this behavior. Settings opens the dashboard settings directly.
 Embedded WebKit authorization across service restarts, file import/export,
 physical multi-display dragging, and a separate clean Mac without Python have
 not yet been verified. Use the existing browser dashboard for important backup
@@ -42,10 +55,11 @@ and restore operations in the meantime.
 
 The output directory must not already contain `Hourly Rate.app`. Backend files
 are copied from an explicit allowlist; personal databases, local adapters,
-browser credentials and logs are not packaged. The app initially hides salary
-and time in its own embedded dashboard and floating panel. Native interface
-language follows macOS; the embedded web dashboard has its own language and
-privacy preferences, separate from the user's other browsers.
+browser credentials and logs are not packaged. Authorized browsers, the Mac
+app and the floating pet share the salary and time visibility switches, so
+revealing either also updates other open surfaces. Both start hidden on service
+restart or connection loss. Language is also shared and persists across
+restarts; in system mode each surface uses the Mac or browser language preference.
 
 For isolated frontend smoke tests:
 

@@ -53,7 +53,9 @@ class NightPauseTests(TestCase):
         self.assertEqual(day['work_hours'], 0)
         self.assertEqual(day['observed_hours'], 0)
         self.assertEqual(day['status'], 'unknown')
-        self.assertFalse(any(x['source'] == 'night_paused' for x in result['timeline']))
+        # Gaps stay unobserved, but the effective timeline may still identify
+        # the explicit night pause without claiming VPN connectivity.
+        self.assertTrue(any(x.get('pause_rule') == 'night' and x['state'] == 'unknown' for x in result['timeline']))
 
     def test_sleep_estimate_is_paused_but_manual_can_restore_it(self):
         start, end = ts(13, 1), ts(13, 2)

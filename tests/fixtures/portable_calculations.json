@@ -63,7 +63,7 @@
         {"start": "2026-11-23T09:00:00Z", "end": "2026-11-23T17:00:00Z", "step_seconds": 30, "state": "connected"},
         {"start": "2026-11-28T09:00:00Z", "end": "2026-11-28T13:00:00Z", "step_seconds": 30, "state": "connected"}
       ],
-      "expected": {"work_hours": 12, "paid_leave_hours": 0, "rate_denominator_hours": 12, "income": 800, "theoretical_rate": 100, "actual_rate": 66.66666666666667, "rate_status": "ready"}
+      "expected": {"work_hours": 12, "paid_leave_hours": 0, "rate_denominator_hours": 12, "income": 4000, "theoretical_rate": 100, "actual_rate": 333.3333333333333, "rate_status": "ready"}
     },
     {
       "id": "personal_override_restores_federal_holiday_as_workday",
@@ -79,7 +79,7 @@
       "period": "today",
       "now": "2026-11-25T18:00:00Z",
       "streams": [{"start": "2026-11-25T09:00:00Z", "end": "2026-11-25T10:00:00Z", "step_seconds": 3600, "state": "connected"}],
-      "expected": {"work_hours": 0, "paid_leave_hours": 0, "rate_denominator_hours": 0, "income": 0, "theoretical_rate": 100, "actual_rate": null, "rate_status": "no_work", "recorded_days": 0},
+      "expected": {"work_hours": 0, "paid_leave_hours": 0, "rate_denominator_hours": 0, "income": 800, "theoretical_rate": 100, "actual_rate": null, "rate_status": "no_work", "recorded_days": 0},
       "expected_today": {"day_kind": "workday", "status": "unknown"}
     }
   ]

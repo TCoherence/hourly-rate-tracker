@@ -4,6 +4,22 @@ import Darwin
 /// Talks only to the existing authenticated loopback service. Tokens are never
 /// written to logs or passed in a process command line.
 final class ServiceBridge: NSObject, URLSessionTaskDelegate {
+    struct DisplayPreferences: Decodable {
+        let numbersHidden: Bool
+        let timeHidden: Bool
+        let language: String
+        let languageInitialized: Bool
+        let revision: Int
+        let numbersRevision: Int
+        let timeRevision: Int
+        let epoch: String
+
+        enum CodingKeys: String, CodingKey {
+            case numbersHidden = "numbers_hidden", timeHidden = "time_hidden"
+            case language, languageInitialized = "language_initialized", revision, epoch
+            case numbersRevision = "numbers_revision", timeRevision = "time_revision"
+        }
+    }
     struct Access: Decodable {
         let port: Int
         let sessionToken: String
@@ -169,6 +185,7 @@ final class ServiceBridge: NSObject, URLSessionTaskDelegate {
             throw BridgeError.invalidResponse
         }
         var request = URLRequest(url: url)
+        request.timeoutInterval = path.hasPrefix("/api/display-preferences") ? 1.2 : 5
         request.httpMethod = method
         request.setValue(access.sessionToken, forHTTPHeaderField: "X-Session-Token")
         if method == "POST" {
@@ -188,6 +205,33 @@ final class ServiceBridge: NSObject, URLSessionTaskDelegate {
         let access = try readAccess()
         let data = try await request("/api/dashboard?period=today", access: access)
         return try JSONDecoder().decode(Dashboard.self, from: data)
+    }
+
+    func displayPreferences() async throws -> DisplayPreferences {
+        let access = try readAccess()
+        let data = try await request("/api/display-preferences", access: access)
+        return try JSONDecoder().decode(DisplayPreferences.self, from: data)
+    }
+
+    func setDisplayPreferences(numbersHidden: Bool? = nil, timeHidden: Bool? = nil,
+                               language: String? = nil, expectedEpoch: String,
+                               expectedNumbersRevision: Int? = nil, expectedTimeRevision: Int? = nil) async throws -> DisplayPreferences {
+        let access = try readAccess()
+        let sessionData = try await request("/api/session", access: access)
+        struct Session: Decodable { let csrf_token: String }
+        let csrf = try JSONDecoder().decode(Session.self, from: sessionData).csrf_token
+        guard !csrf.isEmpty else { throw BridgeError.invalidResponse }
+        var values: [String: Any] = [:]
+        if let numbersHidden { values["numbers_hidden"] = numbersHidden }
+        if let timeHidden { values["time_hidden"] = timeHidden }
+        if let language { values["language"] = language }
+        guard !values.isEmpty else { throw BridgeError.invalidResponse }
+        values["expected_epoch"] = expectedEpoch
+        if let expectedNumbersRevision { values["expected_numbers_revision"] = expectedNumbersRevision }
+        if let expectedTimeRevision { values["expected_time_revision"] = expectedTimeRevision }
+        let body = try JSONSerialization.data(withJSONObject: values)
+        let data = try await request("/api/display-preferences", access: access, method: "POST", body: body, csrf: csrf)
+        return try JSONDecoder().decode(DisplayPreferences.self, from: data)
     }
 
     func setPaused(_ paused: Bool) async throws {

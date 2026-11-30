@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-privacy-ready="false" data-privacy="hidden" data-privacy-numbers="hidden" data-privacy-time="hidden">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -75,9 +75,10 @@
             <path class="donkey-face-work" d="M89 27c-2.4 3-4.2 5.5-4.2 7.1a4.2 4.2 0 0 0 8.4 0c0-1.6-1.8-4.1-4.2-7.1z" fill="#8cc4d3" stroke="#527c8a" stroke-width="1"/>
             <g class="donkey-face-rest" fill="none" stroke="#4c4541" stroke-width="2" stroke-linecap="round"><path d="M61 37q3-4 6 0m10 0q3-4 6 0"/><path d="M74 51q5 6 10 0"/></g>
             <g class="donkey-face-rest" fill="#df9185" opacity=".75"><circle cx="60" cy="44" r="3"/><circle cx="85" cy="43" r="2.4"/></g>
+            <g class="donkey-face-sleep" fill="none" stroke="#4c4541" stroke-width="2" stroke-linecap="round"><path d="M61 36q3 3 6 0m10 0q3 3 6 0"/><path d="M76 52q3 2 6 0"/></g>
             <path class="donkey-hoof" d="M61 56c4 1 8 4 13 4l7-1" fill="none" stroke="#695a50" stroke-width="5" stroke-linecap="round"/>
           </g>
-          <path d="M82 63h57M87 64v6m47-6v6" fill="none" stroke="#9e8a79" stroke-width="2.4" stroke-linecap="round"/>
+          <path class="donkey-table" d="M82 63h57M87 64v6m47-6v6" fill="none" stroke="#9e8a79" stroke-width="2.4" stroke-linecap="round"/>
           <g class="donkey-work-props">
             <path d="M91 38h32l-3 23H95z" fill="#d47c68" stroke="#935a4d" stroke-width="2" stroke-linejoin="round"/>
             <path d="M91 61h34" stroke="#935a4d" stroke-width="2.5" stroke-linecap="round"/>
@@ -89,6 +90,21 @@
             <g class="donkey-sparkle"><path d="M107 12v5m0 15v5M94 24h5m16 0h5m-22-9 4 4m10 10 4 4m0-18-4 4m-10 10-4 4" stroke="#e2ae4d" stroke-width="2.2" stroke-linecap="round"/><circle cx="107" cy="24" r="7" fill="#f4cd75"/></g>
             <path d="M113 62V46m0 9q-7-7-11-4 3 5 11 6m0-2q7-7 11-4-3 5-11 6" fill="#a8c6a0" stroke="#6b9370" stroke-width="1.5"/>
             <g fill="#efaa9d"><circle cx="113" cy="40" r="4"/><circle cx="108" cy="44" r="4"/><circle cx="118" cy="44" r="4"/><circle cx="110" cy="48" r="4"/><circle cx="116" cy="48" r="4"/></g><circle cx="113" cy="44" r="3" fill="#f8db86"/>
+          </g>
+          <g class="donkey-work-worry" fill="#a87e70">
+            <circle cx="103" cy="26" r="1.5"/><circle cx="109" cy="26" r="1.5"/><circle cx="115" cy="26" r="1.5"/>
+          </g>
+          <g class="donkey-rest-coffee">
+            <path d="M98 47h19v10c0 5-3 7-9 7s-10-2-10-7zM117 49h3c5 0 5 8-3 8" fill="#f2d3bd" stroke="#9d7768" stroke-width="2" stroke-linejoin="round"/>
+            <path d="M103 43c-2-3 3-4 1-7m7 7c-2-3 3-4 1-7" fill="none" stroke="#a98d7b" stroke-width="1.6" stroke-linecap="round"/>
+          </g>
+          <g class="donkey-rest-phone">
+            <rect x="101" y="37" width="18" height="27" rx="3" fill="#8b7770" stroke="#665c55" stroke-width="2"/>
+            <rect x="104" y="41" width="12" height="17" rx="1" fill="#b9d4d1"/><circle cx="110" cy="61" r="1" fill="#f2e6dc"/>
+          </g>
+          <g class="donkey-sleep-props" fill="none" stroke="#8da8ce" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M100 29h7l-7 7h7m6-19h8l-8 8h8"/>
+            <path d="M119 37a11 11 0 0 0 13 14 10 10 0 1 1-13-14z" fill="#f2d487" stroke="#c2a15b" stroke-width="1.3"/>
           </g>
         </svg>
         <button class="tracking-action" id="manual-pause" type="button" disabled><span id="manual-pause-icon" class="tracking-action-icon" aria-hidden="true">Ⅱ</span><span id="manual-pause-label">暂停计时</span></button>
@@ -150,7 +166,7 @@
           <div><p class="section-kicker">DAY BY DAY</p><h2 id="trend-title">每日工时与时薪</h2></div>
           <span id="trend-period" class="subtle-badge">所选时段</span>
         </div>
-        <p id="trend-help" class="section-description">两条曲线按日期对齐，各自使用对应单位。空白表示缺少记录；点按图表或拖动日期滑块查看当天数据。</p>
+        <p id="trend-help" class="section-description">实心点表示已记录工时；外圈表示另有未知时段，空心点和虚线表示完全未知。</p>
         <div class="chart-options"><div class="compact-switch" role="group" aria-label="纵轴范围"><button type="button" data-trend-scale="focus" class="active" aria-pressed="true">聚焦变化</button><button type="button" data-trend-scale="zero" aria-pressed="false">从零开始</button></div><p id="trend-scale-note" class="chart-option-note">纵轴按记录自动调整。</p></div>
         <div id="trend-chart" class="trend-chart">
           <svg id="daily-trend" role="img" aria-labelledby="trend-title trend-chart-description"></svg>
@@ -163,6 +179,7 @@
           <p id="trend-day-note">正在读取每日记录…</p>
         </div>
           <p class="panel-footnote" data-i18n-zh="带薪假日先计已记录工时，不足每日标准工时的部分才用带薪假补足；周月汇总也遵循此规则。例如标准 8 小时，工作 6.9 小时则补 1.1 小时，工作 12 小时则不补。工作占用只显示实际工时；缺少记录时补足可能偏多。无可计算工时或缺少薪资时，时薪留空。" data-i18n-en="On paid holidays, recorded work counts first and paid leave fills only the remainder up to standard daily hours; weekly and monthly totals follow the same rule. For an 8-hour standard day, 6.9 recorded hours add 1.1 paid-leave hours; 12 recorded hours add none. Work time shows actual hours only. Missing records can overstate the credit. Rates are blank without calculable hours or salary.">带薪假日先计已记录工时，不足每日标准工时的部分才用带薪假补足；周月汇总也遵循此规则。例如标准 8 小时，工作 6.9 小时则补 1.1 小时，工作 12 小时则不补。工作占用只显示实际工时；缺少记录时补足可能偏多。无可计算工时或缺少薪资时，时薪留空。</p>
+          <p class="panel-footnote" data-i18n-zh="缺失工时按未记录处理；历史工作日按固定日薪计收入，缺失记录可能抬高时薪。" data-i18n-en="Missing work time is not counted; past workdays receive fixed daily pay. Missing records can overstate the hourly rate.">缺失工时按未记录处理；历史工作日按固定日薪计收入，缺失记录可能抬高时薪。</p>
       </section>
 
       <section class="panel heatmap-panel" aria-labelledby="heatmap-title">
@@ -205,7 +222,7 @@
           <div class="export-actions" role="group" aria-label="导出本机数据"><button id="export-sqlite" class="secondary-button" type="button">导出 SQLite 备份</button><button id="export-json" class="secondary-button" type="button">导出 JSON</button><button id="export-csv" class="secondary-button" type="button">导出每日 CSV</button></div>
           <p class="field-hint">SQLite 和 JSON 含薪资、设置及原始记录，可用于恢复；CSV 是每日统计。请妥善保存导出文件。</p>
           <details class="restore-details"><summary>从备份恢复</summary><p class="field-hint">恢复会替换本机记录，并先保存当前数据的回滚备份；恢复后需要重新启用采集。CSV 仅用于查看，不能用于恢复。</p><label>选择 JSON 或 SQLite 备份<input id="restore-file" type="file" accept=".json,.sqlite3,.sqlite,.db,application/json,application/vnd.sqlite3"></label><button id="restore-json" class="secondary-button" type="button">检查并恢复</button><p id="restore-status" class="field-hint" role="status"></p></details>
-          <details class="storage-details"><summary>查看保存位置与计算口径</summary><p id="storage-path"></p><p data-i18n-zh="理论时薪 = 当前生效年薪 ÷ 本年付薪日数 ÷ 每日标准工时。付薪日包含工作日和带薪假日；每日标准工时默认 8 小时。" data-i18n-en="Theoretical rate = current annual salary ÷ paid days this year ÷ standard hours per day. Paid days include workdays and paid holidays; standard hours default to eight.">理论时薪 = 当前生效年薪 ÷ 本年付薪日数 ÷ 每日标准工时。付薪日包含工作日和带薪假日；每日标准工时默认 8 小时。</p><p data-i18n-zh="实际时薪 = 所选时段收入 ÷（实际工作小时 + 带薪假日折算小时）。工作占用只显示实际工时；非付薪日工作只增加工时，不增加固定收入。" data-i18n-en="Effective rate = period income ÷ (actual work hours + credited paid-leave hours). Work time shows actual hours only; work on unpaid days adds hours but no fixed income.">实际时薪 = 所选时段收入 ÷（实际工作小时 + 带薪假日折算小时）。工作占用只显示实际工时；非付薪日工作只增加工时，不增加固定收入。</p><p data-i18n-zh="薪资按生效日期计算。修改工作日历会重新计算历史，原始工时记录不会改变。" data-i18n-en="Salary follows its effective date. Changing the work calendar recalculates history without changing raw work records.">薪资按生效日期计算。修改工作日历会重新计算历史，原始工时记录不会改变。</p><p>手动记录会注明来源。每日总时长替代过去一天的汇总工时；补充时段与 VPN 记录合并，修正时段替代所选范围的统计。修正今天时，截止时间之后继续自动记录。原始 VPN 记录保留，撤销修正可恢复。</p></details>
+          <details class="storage-details"><summary>查看保存位置与计算口径</summary><p id="storage-path"></p><p data-i18n-zh="理论时薪 = 当前生效年薪 ÷ 本年付薪日数 ÷ 每日标准工时。付薪日包含工作日和带薪假日；每日标准工时默认 8 小时。" data-i18n-en="Theoretical rate = current annual salary ÷ paid days this year ÷ standard hours per day. Paid days include workdays and paid holidays; standard hours default to eight.">理论时薪 = 当前生效年薪 ÷ 本年付薪日数 ÷ 每日标准工时。付薪日包含工作日和带薪假日；每日标准工时默认 8 小时。</p><p data-i18n-zh="实际时薪 = 所选时段收入 ÷（实际工作小时 + 带薪假日折算小时）。工作占用只显示实际工时；非付薪日工作只增加工时，不增加固定收入。" data-i18n-en="Effective rate = period income ÷ (actual work hours + credited paid-leave hours). Work time shows actual hours only; work on unpaid days adds hours but no fixed income.">实际时薪 = 所选时段收入 ÷（实际工作小时 + 带薪假日折算小时）。工作占用只显示实际工时；非付薪日工作只增加工时，不增加固定收入。</p><p data-i18n-zh="薪资按生效日期计算。修改工作日历会重新计算历史，原始工时记录不会改变。" data-i18n-en="Salary follows its effective date. Changing the work calendar recalculates history without changing raw work records.">薪资按生效日期计算。修改工作日历会重新计算历史，原始工时记录不会改变。</p><p>手动记录会注明来源。每日总时长替代过去一天的汇总工时；补充时段与 VPN 记录合并，修正时段替代所选范围的统计。修正今天时，截止时间之后的记录按实际状态保留。原始 VPN 记录保留，撤销修正可恢复。</p></details>
         </aside>
       </div>
       <footer class="page-footer"><span>时间有边界，数据也有。</span><span>LOCAL FIRST <span class="footer-dot">·</span> MVP 01</span></footer>
@@ -229,8 +246,9 @@
         </div>
         <div class="privacy-time-field"><label>理论每日工时（小时）<input name="theoretical_daily_hours" type="number" min="0.25" max="24" step="0.25" value="8" required aria-describedby="theoretical-hours-hint"></label>
         <p id="theoretical-hours-hint" class="field-hint" data-i18n-zh="默认每天 8 小时，用于理论时薪和带薪假日折算；实际工时仍按记录与暂停规则计算。" data-i18n-en="Defaults to 8 hours for the theoretical rate and paid-leave credit; actual work hours still follow your records and pause rules.">默认每天 8 小时，用于理论时薪和带薪假日折算；实际工时仍按记录与暂停规则计算。</p></div>
-        <label>时区<input name="timezone" type="text" required placeholder="America/Los_Angeles" autocomplete="off" spellcheck="false"></label>
-        <p class="field-hint">新安装自动识别系统时区，无法识别时使用 UTC。修改时区会重新划分历史日期。</p>
+        <label>时区<input name="timezone" type="text" required placeholder="America/Los_Angeles" autocomplete="off" spellcheck="false" aria-describedby="timezone-base-hint timezone-correction-hint"></label>
+        <p id="timezone-base-hint" class="field-hint">新安装自动识别系统时区，无法识别时使用 UTC。修改时区会重新划分历史日期。</p>
+        <p id="timezone-correction-hint" class="field-hint" role="status" hidden>已有未知时段确认，暂不能修改时区，以免改变已确认的历史。其他设置仍可保存。</p>
         <span class="field-label">理论工作日</span>
         <div class="workdays">
           <label><input type="checkbox" name="workday" value="0"><span>一</span></label><label><input type="checkbox" name="workday" value="1"><span>二</span></label><label><input type="checkbox" name="workday" value="2"><span>三</span></label><label><input type="checkbox" name="workday" value="3"><span>四</span></label><label><input type="checkbox" name="workday" value="4"><span>五</span></label><label><input type="checkbox" name="workday" value="5"><span>六</span></label><label><input type="checkbox" name="workday" value="6"><span>日</span></label>

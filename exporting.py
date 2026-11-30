@@ -82,7 +82,7 @@ def csv_daily(snapshot, now):
     writer = csv.writer(out, lineterminator="\n")
     writer.writerow(["date", "timezone", "status", "work_hours", "vpn_hours", "sleep_estimated_hours",
                      "manual_kind", "income", "currency", "actual_hourly_rate", "rate_status",
-                     "day_kind", "paid_leave_hours", "rate_denominator_hours"])
+                     "day_kind", "paid_leave_hours", "rate_denominator_hours", "work_time_status"])
     for month in sorted(months):
         next_month = _next_month(month)
         start = datetime(month.year, month.month, 1, tzinfo=zone).timestamp()
@@ -99,7 +99,8 @@ def csv_daily(snapshot, now):
                              day["vpn_work_hours"], day["sleep_estimated_hours"], day["manual_kind"] or "",
                              "" if day["income"] is None else day["income"], settings["currency"],
                              "" if day["actual_rate"] is None else day["actual_rate"], day["rate_status"],
-                             day["day_kind"], day["paid_leave_hours"], day["rate_denominator_hours"]])
+                             day["day_kind"], day["paid_leave_hours"], day["rate_denominator_hours"],
+                             day["work_time_status"]])
     # BOM makes UTF-8 CSV open reliably in spreadsheet applications.
     return out.getvalue().encode("utf-8-sig")
 
@@ -178,18 +179,37 @@ def validate_backup(payload, directory=None):
                 fail()
             kind = entry["kind"]
             required_entry = {"date", "kind", "note", "hours" if kind == "daily_total" else "intervals"}
-            extra = {"edit_cutoff", "edit_cutoff_local", "tail_intervals", "present_closed"} if kind == "intervals_override" else set()
+            extra = ({"edit_cutoff", "edit_cutoff_local", "tail_intervals", "present_closed"} if kind == "intervals_override" else set()) | {"unknown_corrections"}
             if not required_entry <= set(entry) or set(entry) - required_entry - extra:
                 fail()
             day = _manual_date(entry["date"])
             if day == date.max or entry["date"] in found or not isinstance(entry["note"], str) or len(entry["note"]) > 500 or (backup and kind == "intervals_override"):
+                fail()
+            corrections = entry.get("unknown_corrections", [])
+            if not isinstance(corrections, list) or len(corrections) > 200 or (corrections and kind == "daily_total"):
+                fail()
+            ranges, ids = [], set()
+            for item in corrections:
+                if (not isinstance(item, dict) or set(item) != {"id", "start", "end", "state"}
+                        or not isinstance(item["id"], str) or len(item["id"]) != 32
+                        or any(c not in "0123456789abcdef" for c in item["id"])
+                        or item["id"] in ids or item["state"] not in ("work", "nonwork")):
+                    fail()
+                start, end = _manual_minute(item["start"]), _manual_minute(item["end"], end=True)
+                if end <= start:
+                    fail()
+                ids.add(item["id"]); ranges.append((start, end))
+            ranges.sort()
+            if any(a[1] > b[0] for a, b in zip(ranges, ranges[1:])):
                 fail()
             if kind == "daily_total":
                 hours = entry["hours"]
                 if type(hours) not in (int, float) or not math.isfinite(hours) or not 0 <= hours <= 24:
                     fail()
             else:
-                valid_intervals(entry["intervals"], empty=kind == "intervals_override")
+                # A note-only supplemental container can remain after its
+                # final unknown correction is undone; it does not imply work.
+                valid_intervals(entry["intervals"], empty=kind == "intervals_override" or bool(corrections) or bool(entry["note"]))
                 if "present_closed" in entry and type(entry["present_closed"]) is not bool:
                     fail()
                 if "edit_cutoff" in entry:

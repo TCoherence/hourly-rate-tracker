@@ -6,7 +6,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-function calendar({ fetchImpl } = {}) {
+function calendar({ fetchImpl, source = "history-calendar.js" } = {}) {
   let numbers = false, time = false, observer, language = "zh";
   const dictionary = {};
   const handlers = new Map();
@@ -37,7 +37,7 @@ function calendar({ fetchImpl } = {}) {
   };
   class MutationObserver { constructor(fn) { observer = fn; } observe() {} }
   const data = { days: [{ date: "2026-11-16", status: "partial", work_hours: 7.25, vpn_work_hours: 6, manual_kind: "daily_total" }] };
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../static/history-calendar.js"), "utf8"), {
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../static", source), "utf8"), {
     window, document, MutationObserver, sessionStorage: { getItem: () => "" }, localStorage: { getItem: () => null },
     fetch: fetchImpl || (async () => ({ ok: true, json: async () => data })), JSON, Number, Map, Date, encodeURIComponent,
   });
@@ -137,4 +137,41 @@ test("a calendar response arriving after time is hidden never displays hours", a
   assert.equal(c.day.small.textContent, "");
   assert.doesNotMatch(c.day.attributes["aria-label"], /7\.25/);
   assert.equal(c.day.classList.contains("history-level-3"), true);
+});
+
+test("an explicitly paused day shows confirmed zero work without claiming VPN observations", async () => {
+  const c = calendar({ source: "history-calendar-core.js" });
+  Object.assign(c.data.days[0], { status: "unknown", work_time_status: "paused", work_hours: 0, vpn_work_hours: 0, manual_kind: null });
+  c.render(); await flush();
+  assert.equal(c.day.classList.contains("history-unknown"), false);
+  assert.equal(c.day.classList.contains("history-level-0"), true);
+  assert.equal(c.day.small.textContent, "0h");
+  assert.match(c.day.attributes["aria-label"], /已过时段均已暂停.*总工时 0/);
+  assert.match(c.details().textContent, /已过时段均已暂停.*已计工时 0 小时/);
+  assert.match(c.details().textContent, /VPN 状态可单独查看/);
+  assert.doesNotMatch(c.details().textContent, /VPN 原始记录 0|没有足够的记录/);
+  c.change(false, true);
+  assert.equal(c.day.small.textContent, "");
+  assert.match(c.day.attributes["aria-label"], /已过时段均已暂停，工时已隐藏/);
+  assert.doesNotMatch(c.day.attributes["aria-label"], /总工时|0h/);
+  assert.doesNotMatch(c.details().textContent, /0 小时/);
+  c.language("en");
+  assert.match(c.details().textContent, /tracking was paused throughout elapsed time/i);
+  assert.match(c.details().textContent, /work time is hidden/i);
+  assert.doesNotMatch(c.details().textContent, /0 hours|total work time/i);
+  c.change(false, false);
+  assert.match(c.details().textContent, /recorded work time is 0 hours/i);
+});
+
+test("unknown and future calendar days retain their original status", async () => {
+  const c = calendar({ source: "history-calendar-core.js" });
+  Object.assign(c.data.days[0], { status: "unknown", work_hours: 0, manual_kind: null });
+  c.render(); await flush();
+  assert.equal(c.day.classList.contains("history-unknown"), true);
+  assert.match(c.details().textContent, /没有足够的记录/);
+  c.data.days[0].status = "future";
+  c.data.days[0].work_time_status = "paused";
+  c.render();
+  assert.equal(c.day.classList.contains("history-future"), true);
+  assert.match(c.details().textContent, /尚未发生/);
 });

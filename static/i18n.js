@@ -1,4 +1,4 @@
-/* Interface language is a browser preference, independent of work settings. */
+/* Interface language is shared by authorized local surfaces, independent of work settings. */
 (function (root) {
   "use strict";
   // The same bootstrap can be reached through the compatibility bundle and
@@ -8,9 +8,10 @@
   const english = Object.create(null);
   const valid = value => value === "system" || value === "zh" || value === "en";
   let preference = "system", language = "zh", control = null;
+  let legacyPreference = null, sharedReady = false, migrationPending = false, userWrite = 0, localWritePending = 0;
   let captured = false;
   const textNodes = [], attributes = [];
-  try { const saved = root.localStorage.getItem(storageKey); if (valid(saved)) preference = saved; } catch (_) {}
+  try { const saved = root.localStorage.getItem(storageKey); if (valid(saved)) { preference = saved; legacyPreference = saved; } } catch (_) {}
   function systemLanguage() {
     const locale = (root.navigator && (root.navigator.language || (root.navigator.languages || [])[0])) || "en";
     return /^zh(?:-|$)/i.test(locale) ? "zh" : "en";
@@ -79,19 +80,73 @@
     applyStatic();
     if (announce) root.dispatchEvent(new CustomEvent("hourly:language-change", { detail: { language: language, preference: preference } }));
   }
+  function applySharedLanguage(value) {
+    if (!valid(value)) return;
+    legacyPreference = value;
+    try { root.localStorage.setItem(storageKey, value); } catch (_) {}
+    if (preference !== value) { preference = value; apply(true); }
+    else if (control) control.value = value;
+  }
+  function requestSharedLanguage(patch) {
+    try { return Promise.resolve(root.hourlyDisplayPreferences.update(patch)); }
+    catch (error) { return Promise.reject(error); }
+  }
+  function sharedLanguageChanged(event) {
+    const current = event && event.detail;
+    if (!current || !valid(current.language) || typeof current.language_initialized !== "boolean") return;
+    sharedReady = true;
+    // Existing explicit browser choices migrate only if nobody has set a
+    // shared preference yet. The service makes this a compare-and-set.
+    if (!current.language_initialized && legacyPreference !== null && legacyPreference !== "system" && !migrationPending && !localWritePending &&
+        root.hourlyDisplayPreferences && typeof root.hourlyDisplayPreferences.update === "function") {
+      migrationPending = true;
+      const migrationValue = legacyPreference, generation = userWrite;
+      requestSharedLanguage({ initialize_language: migrationValue }).then(function (result) {
+        migrationPending = false;
+        if (generation === userWrite && !localWritePending && result && valid(result.language)) applySharedLanguage(result.language);
+      }).catch(function () { migrationPending = false; });
+      return;
+    }
+    if (!current.language_initialized && (legacyPreference === null || legacyPreference === "system")) {
+      // A default/system browser must not beat another browser's explicit
+      // Chinese or English legacy choice. A new user selection is still saved.
+      if (preference !== current.language) { preference = current.language; apply(true); }
+      return;
+    }
+    if (!localWritePending && !migrationPending) applySharedLanguage(current.language);
+  }
   function setPreference(value) {
     if (!valid(value)) return false;
     preference = value;
+    legacyPreference = value;
     try { root.localStorage.setItem(storageKey, value); } catch (_) {}
-    apply(true); return true;
+    apply(true);
+    if (root.hourlyDisplayPreferences && typeof root.hourlyDisplayPreferences.update === "function") {
+      const generation = ++userWrite;
+      localWritePending = generation;
+      requestSharedLanguage({ language: value }).then(function (result) {
+        if (generation !== userWrite) return;
+        localWritePending = 0;
+        if (result && valid(result.language)) applySharedLanguage(result.language);
+      }).catch(function () {
+        if (generation !== userWrite) return;
+        localWritePending = 0;
+        // Keep the local choice usable offline, without implying other
+        // surfaces received it. A future authenticated response wins.
+        if (typeof root.alert === "function") root.alert(t("语言暂时只在当前页面生效，无法同步到其他界面。请检查本机服务后重试。"));
+      });
+    }
+    return true;
   }
   root.hourlyI18n = { t: t, register: register, language: () => language, preference: () => preference, setPreference: setPreference, apply: applyStatic };
+  root.addEventListener("hourly:display-preferences", sharedLanguageChanged);
   register({
+    "语言暂时只在当前页面生效，无法同步到其他界面。请检查本机服务后重试。":"Language changed only on this page; other views could not be synchronized. Check the local service and try again.",
     "公司设备是否允许运行此工具，仍需按公司的规定确认。开启后，保持本机服务运行才能持续记录。":"Check your organization's rules before running this tool on a company device. The local service must remain running to record work.",
     "实际时薪 = 已记录日期的固定日薪累计收入 ÷ 同期工作小时（VPN 与手动记录合计），不限制开始或结束时间。理论工作日以外的日期（如周末）只累计工时，不增加固定收入，因此周末加班会降低整周实际时薪。":"Effective hourly rate = fixed daily income for recorded dates ÷ work hours in the same period, including VPN and manual records, with no fixed start or end times. Non-workdays such as weekends add hours but no fixed income, lowering the weekly effective rate.",
     "尚未检查。这里只读取状态，不检查内网是否可达，也不会连接或断开 VPN。":"Not checked yet. This reads status only; it does not check internal network reachability or connect or disconnect the VPN.",
     "当前状态来源无法识别。请先完成旧配置迁移，或选择并确认新的状态来源后再保存。":"The current status source is unrecognized. Complete the old configuration migration, or select and confirm a new source before saving.",
-    "手动记录会注明来源。每日总时长替代过去一天的汇总工时；补充时段与 VPN 记录合并，修正时段替代所选范围的统计。修正今天时，截止时间之后继续自动记录。原始 VPN 记录保留，撤销修正可恢复。":"Manual entries show their source. A daily total replaces that past day's total; added periods merge with VPN records, while corrections replace the selected range. For today's corrections, automatic recording continues after the cutoff. Raw VPN records are retained and can be restored by undoing the correction.",
+    "手动记录会注明来源。每日总时长替代过去一天的汇总工时；补充时段与 VPN 记录合并，修正时段替代所选范围的统计。修正今天时，截止时间之后的记录按实际状态保留。原始 VPN 记录保留，撤销修正可恢复。":"Manual entries show their source. A daily total replaces that past day's total; added periods merge with VPN records, while corrections replace the selected range. For today's corrections, records after the cutoff are preserved according to their actual status. Raw VPN records are retained and can be restored by undoing the correction.",
     "按整日收入估算，今日随工时更新，缺失记录可能偏高；零工时或相关日期缺少薪资时显示「—」。薪资按生效日期计算，修改后重新计算对应时段，理论工作日设置应用于全部历史记录。第一版专注 Mac 本机记录与查看；手机导入查看留待后续，目前不提供。":"Estimates use full-day income; today's rate changes with recorded hours and missing records may make it too high. A dash is shown when work hours are zero or salary is missing. Salary changes apply from their effective dates; theoretical workday settings apply to all history. This version records and displays data locally on Mac; mobile import is not yet available.",
     "有些时段想请你确认":"Some periods need your review",
     "服务名称不能证明它属于目标 VPN。若系统检测不到服务，当前适配便无法完成；不会根据进程或网卡存在来猜测连接状态。":"A service name does not prove it is the intended VPN. If macOS cannot detect it, this adapter cannot be verified; connection state is never guessed from processes or network interfaces.",
@@ -125,6 +180,7 @@
   });
   root.addEventListener("storage", function (event) {
     if (event.key !== storageKey && event.key !== null) return;
+    if (sharedReady) return; // Authenticated service is authoritative across browsers.
     preference = valid(event.newValue) ? event.newValue : "system"; apply(true);
   });
   root.addEventListener("languagechange", function () { if (preference === "system") apply(true); });
@@ -136,5 +192,9 @@
     control = document.getElementById("language-mode");
     if (control) control.addEventListener("change", function () { setPreference(control.value); });
     apply(false);
+    if (root.hourlyDisplayPreferences && typeof root.hourlyDisplayPreferences.current === "function") {
+      const current = root.hourlyDisplayPreferences.current();
+      if (current) sharedLanguageChanged({ detail: current });
+    }
   });
 })(window);

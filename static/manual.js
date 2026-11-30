@@ -6,6 +6,87 @@
   }
   function english() { return typeof window !== "undefined" && window.hourlyI18n && window.hourlyI18n.language() === "en"; }
   function formattedHours(value) { return value + (english() ? (Number(value) === 1 ? " hour" : " hours") : " 小时"); }
+  function activeSnapshotTitle(ordinal) { return loc("第 ") + ordinal + loc(" 段 · ") + loc("正在自动记录 · 至今"); }
+  function unknownOnlyEntry(entry) {
+    return Boolean(entry && entry.kind === "intervals" && Array.isArray(entry.intervals) && entry.intervals.length === 0 &&
+      Array.isArray(entry.unknown_corrections) && entry.unknown_corrections.length);
+  }
+  function nightPauseUnknownLabel(segment) {
+    if (!segment || segment.state !== "unknown" || segment.pause_rule !== "night") return null;
+    if (["vpn", "sleep_unknown"].includes(segment.source)) return "夜间暂停 · 未计入工时";
+    return null;
+  }
+  function partitionUnknownReviewSegments(segments) {
+    const ordinary = [], night = [];
+    for (const segment of Array.isArray(segments) ? segments : []) {
+      if (!segment || segment.state !== "unknown" || !["vpn", "sleep_unknown"].includes(segment.source)) continue;
+      (nightPauseUnknownLabel(segment) ? night : ordinary).push(segment);
+    }
+    return { ordinary, night };
+  }
+  function isOtherUnknownReviewSegment(segment) {
+    // An explicit pause can carry an unknown VPN state without being an
+    // unresolved work interval. sleep_unknown remains a review candidate.
+    return Boolean(segment && segment.state === "unknown" &&
+      !["vpn", "sleep_unknown", "manual_paused", "night_paused", "sleep_paused"].includes(segment.source));
+  }
+  function hasCoveredUnknown(result) {
+    // New services already distinguish real unknown gaps from night pauses.
+    // Only older services need a conservative raw-record fallback.
+    if (Array.isArray(result.unknown_overridden)) return result.unknown_overridden.length > 0;
+    const segments = Array.isArray(result.segments) ? result.segments : [];
+    return (Array.isArray(result.raw_segments) ? result.raw_segments : []).some(function (original) {
+      if (!original || original.state !== "unknown") return false;
+      const start = Date.parse(original.start), end = Date.parse(original.end);
+      return Number.isFinite(start) && Number.isFinite(end) && segments.some(function (effective) {
+        return effective && effective.source === "manual_override" && Date.parse(effective.start) < end && Date.parse(effective.end) > start;
+      });
+    });
+  }
+  // Only complete minutes wholly inside an unknown VPN interval are offered.
+  // The server remains authoritative about the cutoff, revision, and DST.
+  function unknownEditableRange(segment, date, zone, cutoff) {
+    if (!segment || segment.state !== "unknown" || !["vpn", "sleep_unknown"].includes(segment.source)) return null;
+    const start = Date.parse(segment.start), end = Date.parse(segment.end);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null;
+    const from = Math.ceil(start / 60000) * 60000;
+    const to = Math.floor(Math.min(end, Number.isFinite(cutoff) ? cutoff * 1000 : end) / 60000) * 60000;
+    if (to <= from) return null;
+    try {
+      const formatter = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+      function clockAt(value, endPoint) {
+        const parts = Object.fromEntries(formatter.formatToParts(new Date(value)).map(part => [part.type, part.value]));
+        const localDate = parts.year + "-" + parts.month + "-" + parts.day;
+        if (localDate !== date) return endPoint && localDate > date && parts.hour === "00" && parts.minute === "00" ? "24:00" : null;
+        return parts.hour + ":" + parts.minute;
+      }
+      const first = clockAt(from, false), last = clockAt(to, true);
+      return first && last && first < last ? { start: first, end: last } : null;
+    } catch (_) { return null; }
+  }
+  // The backend supplies independently verified, unambiguous local-clock
+  // ranges. A transition day can split one unknown segment into two choices.
+  // Absence of the field means an older server and preserves its behavior.
+  function unknownEditableRanges(segment, date, zone, cutoff, safeRanges) {
+    const base = unknownEditableRange(segment, date, zone, cutoff);
+    if (!base) return [];
+    if (safeRanges === undefined) return [base];
+    if (!Array.isArray(safeRanges)) return [];
+    function minutes(value, end) {
+      if (typeof value !== "string" || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value) && !(end && value === "24:00")) return null;
+      const parts = value.split(":");
+      return Number(parts[0]) * 60 + Number(parts[1]);
+    }
+    function clock(value) { return String(Math.floor(value / 60)).padStart(2, "0") + ":" + String(value % 60).padStart(2, "0"); }
+    const from = minutes(base.start, false), to = minutes(base.end, true);
+    return safeRanges.flatMap(function (range) {
+      if (!range || typeof range !== "object") return [];
+      const a = minutes(range.start, false), b = minutes(range.end, true);
+      if (a === null || b === null || a >= b) return [];
+      const start = Math.max(from, a), end = Math.min(to, b);
+      return end > start ? [{start: clock(start), end: clock(end)}] : [];
+    });
+  }
   if (typeof window !== "undefined" && window.hourlyI18n) {
     window.hourlyI18n.register({
     "请选择完整的开始和结束时间。": "Choose complete start and end times.",
@@ -13,6 +94,80 @@
     "日期已变化，不能保存之前的至今时段；草稿仍在。请先记录内容再重新打开工作历史。": "The date changed. This current-day draft cannot be saved; note your changes before reopening work history.",
     "至今须晚于这一段的开始时间；请调整开始时间。": "Present must be later than the start time.",
     "至今": "Present",
+    "修正未知时段": "Review unknown time",
+    "当天时钟发生变化；重复、不存在或跨越变化的时段暂不能修正，下面仅列出可安全修正的范围。": "The clock changes on this date. Repeated, nonexistent, or transition-spanning times cannot be reviewed; only safe ranges are shown below.",
+    "原未知时段": "Original unknown period",
+    "可修正范围": "Available range",
+    "这一段没有可安全修正的完整分钟。": "This period has no safely editable complete minute.",
+    "当天按总工时估算；若要改成具体时段，请先记下或备份当前总时长，再撤销当天估算。": "This date uses an estimated daily total. To edit individual periods, first note or back up the total, then undo the estimate for this date.",
+    "局部修正": "Time correction",
+    "修正未知时间": "Review unknown time",
+    "在此未知区间内选择要确认的部分。其他时段和原始记录保持不变。": "Choose the part of this unknown interval you want to confirm. Other intervals and raw records stay unchanged.",
+    "已按分钟向内取整，不满一分钟的片段暂不可修正。": "Only complete minutes within this interval can be corrected.",
+    "结束于次日 00:00": "End at midnight",
+    "计为工作": "Count as work",
+    "标记为未工作": "Mark as not working",
+    "取消": "Cancel",
+    "请在所选未知区间内填写有效的开始和结束时间。": "Choose a valid start and end within this unknown interval.",
+    "请先保存或撤销工作时段草稿，再修正未知时间。": "Save or discard your work-interval draft before reviewing unknown time.",
+    "请先保存或取消未知时段修正。": "Save or cancel the unknown-time correction first.",
+    "已修正未知时段": "Unknown time corrected",
+    "已撤销确认，恢复原始记录": "Confirmation undone; original record restored",
+    "撤销确认": "Undo confirmation",
+    "撤销确认后恢复原始记录，实际状态可能已变化。": "Undoing restores the original record; its current status may have changed.",
+    "计入工作": "Counted as work",
+    "未计入工作": "Not counted as work",
+    "当前状态不支持局部修正；原始记录仍然保留。": "This time cannot be corrected individually right now; the raw record remains available.",
+    "请更新并重启本机服务后修正未知时间。": "Update and restart the local service to review unknown time.",
+    "已保存，但刷新失败；请重新打开工作历史。": "Saved, but refresh failed. Reopen work history.",
+    "确认将 ": "Confirm ",
+    " 的 ": " ",
+    " 标记为工作并计入工时？": " as work and include it in work hours?",
+    " 标记为未工作且不计入工时？": " as not working and exclude it from work hours?",
+    "未计入未知时间": "Unknown time",
+    "VPN 未知": "VPN unknown",
+    "夜间暂停 · VPN 状态未知": "Night pause · VPN status unknown",
+    "夜间暂停 · 睡眠时段状态未知": "Night pause · sleep-period status unknown",
+    "夜间暂停的未知时段符合条件时仍可手动确认。": "Unknown time during night pause can still be confirmed manually when eligible.",
+    "夜间暂停 · 未计入工时": "Night pause · not counted as work",
+    "手动确认夜间工作": "Manually confirm night work",
+    "夜间暂停期间默认不计工时；只有确实工作时才需要在这里手动确认。原始 VPN 状态可在下方查看。": "Night pause does not count work time by default. Confirm a period here only if you actually worked. The original VPN status remains available below.",
+    "已单独确认": "Individually confirmed",
+    "更改时区前请先撤销所有日期的单独确认，其他设置不受影响。": "To change the time zone, first undo all individual confirmations across dates. Other settings are unaffected.",
+    "仅单独确认未知时段": "Only individually confirmed unknown periods",
+    "，已单独确认未知时段": ", unknown periods individually confirmed",
+    "；单独确认的未知时段会保留": "; individually confirmed unknown periods will be kept",
+    "未知时间暂按 0 工时估算；确认为工作后会增加工时并重新计算时薪。": "Unknown time is temporarily estimated as zero work; confirming work adds hours and recalculates the hourly rate.",
+    "部分未知记录已被整日修正覆盖。可查看当天记录和原始 VPN 状态；如需逐段确认这些时间，请先撤销当天修正。撤销会移除当前整日修正并改变显示工时，请先记下或备份。": "Some unknown records are covered by a daily correction. To confirm them individually, first undo the day's correction. This removes the daily correction and changes displayed hours; note it down or back it up first.",
+    "其他来源的未知时段暂不能在这里单独确认。": "Unknown periods from other sources cannot currently be confirmed here individually.",
+    "若选择的未知时间处于夜间自动暂停范围，手动确认会覆盖该规则，仅作用于所选范围。": "If the selected unknown time falls within the nightly pause, manual confirmation overrides that rule only for the selected interval.",
+    "睡眠尚未结束时无法确认，请唤醒后重试。": "An ongoing sleep period cannot be confirmed; try again after wake.",
+    "单独确认的时段优先于此预览和普通整日修正；如需修改，请先在上方撤销对应确认。": "Individually confirmed periods take precedence over this preview and regular daily corrections. Undo the corresponding confirmation above to change them.",
+    "当天发生时区偏移变化，暂不能按分钟修正未知时段。": "The time zone offset changes on this day; unknown periods cannot yet be corrected by minute.",
+    "当天使用每日总时长估算，请先撤销估算再修正未知时段。": "This day uses an estimated daily total; undo the estimate before correcting unknown time.",
+    "当天记录或设置已变化，请重新读取后再修正": "The day's records or settings changed. Reload before correcting.",
+    "睡眠状态正在变化，请重新读取后再修正": "Sleep status is changing. Reload before correcting.",
+    "只能修正已同步且已经过去的未知时段": "Only past, synced unknown time can be corrected.",
+    "采样记录已变化，请重新读取后再修正": "Sample records changed. Reload before correcting.",
+    "所选范围不再完全未知，请重新读取后再修正": "The selected interval is no longer entirely unknown. Reload before correcting.",
+    "这段睡眠尚未结束，请唤醒后再修正": "This sleep period has not ended. Correct it after waking.",
+    "当天未知时段修正已达上限": "This day has reached its limit for unknown-time corrections.",
+    "该修正已变化，请重新读取后重试": "This correction changed. Reload and retry.",
+    "精细调整": "Fine adjustment",
+    "全范围": "Full range",
+    "放大开始": "Zoom start",
+    "放大结束": "Zoom end",
+    "向前移动一小时": "Move one hour earlier",
+    "向后移动一小时": "Move one hour later",
+    "显示范围 ": "Visible range: ",
+    "；有端点在显示范围外，可用对应按钮定位。": "; an endpoint is outside this view. Use its zoom button to locate it.",
+    "正在自动记录 · 至今": "Automatically tracking · Present",
+    " 段 · ": " · ",
+    "截止前尚未列出的时间（包括未知时间）不会计入工时；原始记录会保留，可撤销修正。": "Before the cutoff, time not included in the intervals (including unknown time) will not count as work. Original records remain available and the correction can be undone.",
+    "确认保存修正？修正范围内仅列出的时段计入工时，其余时间（包括未知时间）不计入。原始采样及修正范围后的自动记录会保留，修正可以撤销。": "Save this correction? Within the corrected range, only the listed intervals count as work; all other time, including unknown time, will not. Original samples and automatic tracking after the corrected range are preserved, and the correction can be undone.",
+    "自动记录状态或修正快照已变化，草稿仍在；请重新打开工作历史。": "Tracking or the correction snapshot changed. Your draft remains; reopen work history.",
+    " 起保留真实自动采样（最近确认 ": " actual automatic samples are preserved (last confirmed ",
+    "）；此段独立保留，编辑上方已记录的部分不会覆盖它。": "); this segment is preserved separately when editing the recorded portion above.",
     "未找到该工作时段。": "Work interval not found.",
     "未找到要调整的时间点。": "Time to adjust not found.",
     "请选择有效时间。": "Choose a valid time.",
@@ -102,14 +257,14 @@
     "可将当天已计时段填入编辑器。": "You can load the day's recorded intervals into the editor. ",
     "自动采样精确到秒，填入时按分钟取整；请核对并调整后保存。": "Samples are precise to the second and rounded to minutes here. Review before saving. ",
     "修正截至 ": "Correction cutoff: ",
-    "，其后继续自动记录；重新打开可刷新截止时间。": ". Automatic tracking continues afterwards; reopen to refresh the cutoff. ",
+    "，其后的记录按实际状态保留；重新打开可刷新截止时间。": ". Later records are preserved according to their actual status; reopen to refresh the cutoff. ",
     "保存后仅修正时段计工时，其余时间（包括未知时间）均不计入。": "After saving, only corrected intervals count; other time, including unknown time, does not. ",
     "原始 VPN 记录保留，可撤销恢复。": "Raw VPN records are preserved; corrections can be undone.",
     "今天的修正截至 ": "Today's correction cutoff: ",
     "无法读取当天分段：": "Could not load day's intervals: ",
     "确认手动工作时间": "Confirm manual work time",
     "修正范围截至 ": "Correction cutoff: ",
-    " 将作为你手动填写的工作时间计入。原始记录、未填写的未知时间和之后的自动记录会保留。": " will be counted as manually entered work. Raw records, unspecified unknown time, and later automatic records are preserved.",
+    " 将作为你手动填写的工作时间计入。原始记录、截止后未填写的未知时间及之后的自动记录会保留。": " will be counted as manually entered work. Original records, unspecified unknown time after the cutoff, and later automatic records are preserved.",
     "继续编辑": "Continue editing",
     "确认保存": "Confirm save",
     "这一天有尚未保存的修改。放弃这些修改并继续？": "This day has unsaved changes. Discard them and continue?",
@@ -144,7 +299,7 @@
     " 计算。": ". ",
     "已加载当天记录，可直接修改。": "The day's record is loaded and ready to edit. ",
     "加载中": "Loading",
-    "，其后继续自动记录。": "; automatic tracking continues afterwards. ",
+    "，其后的记录按实际状态保留。": "; later records are preserved according to their actual status. ",
     "修正后仅所填时段计工时，其余时间（包括未知时间）不计入。": "After correction only entered intervals count, including no unknown time. ",
     "原始 VPN 记录保留。": "Raw VPN records are preserved. ",
     "今天只记录已经经过的部分。": "Today only elapsed time is recorded.",
@@ -185,7 +340,7 @@
     "时段有重叠或顺序不对，请调整或移除后再保存；原草稿不会自动改变。": "Intervals overlap or are out of order. Adjust or remove them before saving; the original draft will not change automatically.",
     "按整天总量估算，不虚构具体时段。保存后替代当天合计工时。": "Estimated from the daily total; no specific intervals are invented. Saving replaces the daily total.",
     "所填末段超出截止的部分将另作手动工作，保存时请确认。": "The part of the final interval past the cutoff will be recorded as manual work; confirm on save. ",
-    "截止后继续自动记录。": "Automatic tracking continues after the cutoff. ",
+    "截止后的记录按实际状态保留。": "Records after the cutoff are preserved according to their actual status. ",
     "保存后以这些时段作为当天工时。": "These intervals become the day's work time on save. ",
     "原始 VPN 记录保留，可撤销修正。仅预览，保存后生效。": "Raw VPN records are preserved and the correction can be undone. Preview only until saved.",
     "保存后与 VPN 工时去重。": "On save, overlapping VPN time is counted only once. ",
@@ -233,7 +388,7 @@
     "状态或草稿已变化，请核对后重试；草稿仍在。": "Status or the draft changed. Review and retry; your draft remains.",
     "今天修正的时段不能晚于截止时间 ": "Today's correction cannot extend past the cutoff ",
     "（未知）": "(unknown)",
-    "；之后的时段继续自动记录。": "; automatic tracking continues afterwards.",
+    "；之后的记录按实际状态保留。": "; later records are preserved according to their actual status.",
     "已保存修改": "Changes saved",
     "参考 ": "Based on ",
     "。": ".",
@@ -301,8 +456,34 @@
     } catch (_) { return null; }
   }
   function defaultPresentIndex(date, today, zone, count, active, unavailable, now) {
-    if (active || count < 1) return -1;
-    return currentTimeChoice(date, today, zone, count - 1, count, false, now) === null ? -1 : count - 1;
+    // Editable rows describe a frozen snapshot. A live automatic tail has its
+    // own separate presentation; a stopped interval must never grow with time.
+    return -1;
+  }
+  function sameTrackingRun(previous, next, supported) {
+    if (Boolean(previous) !== Boolean(next)) return false;
+    if (!previous || !supported) return true;
+    return typeof previous.start === "string" && previous.start.length > 0 && previous.start === next.start;
+  }
+  function activeSnapshotFields(snapshot, current, zone) {
+    if (!snapshot || !snapshot.active_snapshot_edit_supported || !snapshot.active_tracking) return null;
+    if (!sameTrackingRun(snapshot.active_tracking, current, true) || snapshot.timezone !== zone ||
+        !Number.isSafeInteger(snapshot.active_snapshot_seq) || snapshot.active_snapshot_seq < 0 ||
+        typeof snapshot.active_settings_revision !== "string" || !/^[a-f0-9]{64}$/.test(snapshot.active_settings_revision)) {
+      throw new Error(loc("自动记录状态或修正快照已变化，草稿仍在；请重新打开工作历史。"));
+    }
+    return { active_run_start: snapshot.active_tracking.start, active_snapshot_seq: snapshot.active_snapshot_seq,
+      active_timezone: snapshot.timezone, active_settings_revision: snapshot.active_settings_revision };
+  }
+  function correctionMayAffectUnknown(snapshot, cutoff) {
+    if (!snapshot || !Array.isArray(snapshot.segments) || !snapshot.segments.length) return true;
+    return snapshot.segments.some(function (segment) {
+      if (!segment || typeof segment.state !== "string") return true;
+      if (segment.state !== "unknown") return false;
+      const start = Date.parse(segment.start), end = Date.parse(segment.end);
+      if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return true;
+      return !Number.isFinite(cutoff) || start < cutoff * 1000;
+    });
   }
   function resolvePresentTime(date, today, zone, index, count, hidden, start, now) {
     const value = currentTimeChoice(date, today, zone, index, count, hidden, now);
@@ -342,6 +523,20 @@
     const upper = index + 1 < values.length ? Math.min(ceiling, minute(values[index + 1].start, false)) : ceiling;
     if (lower > start || end > upper || end <= start || lower >= upper) return { min: 0, max: 1440, conflict: true };
     return { min: lower, max: upper, conflict: false };
+  }
+  // Zoom changes only the visible scale, never the permitted interval or its
+  // saved values. The fixed two-hour window can be panned across the allowed
+  // range, including a single endpoint of a longer-than-two-hour interval.
+  function intervalZoomWindow(bounds, center) {
+    if (!bounds || !Number.isFinite(bounds.min) || !Number.isFinite(bounds.max) || bounds.max <= bounds.min) {
+      throw new Error(loc("请选择有效时间。"));
+    }
+    const width = Math.min(120, bounds.max - bounds.min);
+    if (center === null || center === undefined || !Number.isFinite(center) || width === bounds.max - bounds.min) {
+      return { min: bounds.min, max: bounds.max, zoomed: false };
+    }
+    const min = Math.max(bounds.min, Math.min(bounds.max - width, Math.round(center - width / 2)));
+    return { min: min, max: min + width, zoomed: true };
   }
   function adjustIntervalBoundary(values, index, side, value, limit) {
     const window = intervalWindow(values, index, limit);
@@ -501,7 +696,7 @@
   }
   // Exercise the same pure date/time rules with Node, without a DOM dependency.
   if (typeof module === "object" && module.exports) {
-    module.exports = { validDate: validDate, monthDays: monthDays, normalizeIntervals: normalizeIntervals, hasOverlappingIntervals: hasOverlappingIntervals, buildEntry: buildEntry, adjustBoundary: adjustBoundary, intervalWindow: intervalWindow, adjustIntervalBoundary: adjustIntervalBoundary, intervalsInOrder: intervalsInOrder, insertionForGap: insertionForGap, initialEditorKind: initialEditorKind, shouldPrefillIntervals: shouldPrefillIntervals, splitInterval: splitInterval, mergeIntervals: mergeIntervals, currentTimeChoice: currentTimeChoice, defaultPresentIndex: defaultPresentIndex, resolvePresentTime: resolvePresentTime, draftFingerprint: draftFingerprint, rebaseIntervals: rebaseIntervals, validateRefreshSnapshot: validateRefreshSnapshot };
+    module.exports = { validDate: validDate, monthDays: monthDays, normalizeIntervals: normalizeIntervals, hasOverlappingIntervals: hasOverlappingIntervals, buildEntry: buildEntry, adjustBoundary: adjustBoundary, intervalWindow: intervalWindow, intervalZoomWindow: intervalZoomWindow, adjustIntervalBoundary: adjustIntervalBoundary, intervalsInOrder: intervalsInOrder, insertionForGap: insertionForGap, initialEditorKind: initialEditorKind, shouldPrefillIntervals: shouldPrefillIntervals, splitInterval: splitInterval, mergeIntervals: mergeIntervals, currentTimeChoice: currentTimeChoice, defaultPresentIndex: defaultPresentIndex, resolvePresentTime: resolvePresentTime, draftFingerprint: draftFingerprint, rebaseIntervals: rebaseIntervals, validateRefreshSnapshot: validateRefreshSnapshot, sameTrackingRun: sameTrackingRun, activeSnapshotFields: activeSnapshotFields, correctionMayAffectUnknown: correctionMayAffectUnknown, activeSnapshotTitle: activeSnapshotTitle, unknownEditableRange: unknownEditableRange, unknownEditableRanges: unknownEditableRanges, unknownOnlyEntry: unknownOnlyEntry, nightPauseUnknownLabel: nightPauseUnknownLabel, partitionUnknownReviewSegments: partitionUnknownReviewSegments, isOtherUnknownReviewSegment: isOtherUnknownReviewSegment, hasCoveredUnknown: hasCoveredUnknown };
     return;
   }
 
@@ -509,6 +704,7 @@
   const form = $("manual-form"), dialog = $("manual-dialog");
   let entries = [], today = "", timezone = "", csrfToken = "", selectedDate = "", calendarMonth = "";
   let busy = false, baseline = "", rebasePending = false, presentRow = null, presentTrackingConflict = false, presentClosed = false;
+  let unknownDraft = null;
   let conflictSnapshot = null;
   let dayRequest = 0, dayData = null, dayLoading = false, dayWasPrefilled = false;
   let activeTracking = null, trackingRefreshPending = false, trackingStatusUnavailable = false;
@@ -574,7 +770,7 @@
     if (hidden && !lastPrivacyHidden) privacyBrowseDate = selectedDate;
     if (!hidden && lastPrivacyHidden && dialog.open && selectedDate) {
       const target = privacyBrowseDate;
-      if (target && target !== selectedDate && !dirty() && !busy) {
+      if (target && target !== selectedDate && !dirty() && !unknownDraftDirty() && !busy) {
         lastPrivacyHidden = false;
         privacyBrowseDate = "";
         loadDate(target, true);
@@ -620,12 +816,180 @@
     if (response.status === 401 || response.status === 403) throw new Error(body === undefined ? loc("本机入口尚未授权或已失效，请通过 start-hourly-rate.command 重新打开。") : loc("连接状态已变化，操作未确认。请检查工作记录后再试。"));
     let result;
     try { result = await response.json(); } catch (_) { throw new Error(loc("无法读取本机工作记录，请稍后重试。")); }
-    if (!response.ok) throw new Error(result.error || loc("操作失败，请重试。"));
+    if (!response.ok) throw new Error(loc(result.error || "操作失败，请重试。"));
     return result;
   }
   function segmentTime(value, date) {
     if (typeof value !== "string") return "—";
     return (value.slice(0, 10) !== date ? loc("次日 ") : "") + value.slice(11, 19);
+  }
+  function unknownDraftDirty() { return Boolean(unknownDraft && unknownDraft.changed); }
+  function resetUnknownDraft() { unknownDraft = null; }
+  async function refreshAfterUnknown(message) {
+    // The mutation succeeded: a failed follow-up read must not invite a retry.
+    resetUnknownDraft();
+    try {
+      const latest = await request("/api/manual-entries");
+      await afterManualChange(latest, message);
+    } catch (_) {
+      dayData = null; dayLoading = true;
+      statusMessage(loc("已保存，但刷新失败；请重新打开工作历史。"));
+      window.dispatchEvent(new CustomEvent("hourly:manual-change"));
+    }
+  }
+
+  function renderUnknownReview(panel, date, result) {
+    const supported = typeof result.unknown_revision === "string" && typeof result.unknown_correction_available === "boolean";
+    const segments = Array.isArray(result.segments) ? result.segments : [];
+    const grouped = partitionUnknownReviewSegments(segments);
+    const candidates = grouped.ordinary, nightCandidates = grouped.night;
+    const otherUnknown = segments.some(isOtherUnknownReviewSegment);
+    const corrections = Array.isArray(result.unknown_corrections) ? result.unknown_corrections : [];
+    const hasOverrideInfo = Array.isArray(result.unknown_overridden);
+    const overridden = hasOverrideInfo ? result.unknown_overridden : [];
+    const coveredUnknown = hasCoveredUnknown(result);
+    if (!candidates.length && !nightCandidates.length && !corrections.length && !coveredUnknown && !otherUnknown && !overridden.length) return;
+    const section = element("section", "unknown-review");
+    if (candidates.length || corrections.length || coveredUnknown || otherUnknown || overridden.length)
+      section.append(element("h5", "", loc("修正未知时间")));
+    if (otherUnknown) section.append(element("p", "field-hint", loc("其他来源的未知时段暂不能在这里单独确认。")));
+    if (coveredUnknown || overridden.length) {
+      section.append(element("p", "field-hint", loc("部分未知记录已被整日修正覆盖。可查看当天记录和原始 VPN 状态；如需逐段确认这些时间，请先撤销当天修正。撤销会移除当前整日修正并改变显示工时，请先记下或备份。")));
+      if (overridden.length) {
+        const covered = element("ul", "unknown-review-covered");
+        overridden.forEach(function (interval) { covered.append(element("li", "", segmentTime(interval.start, date) + "–" + segmentTime(interval.end, date))); });
+        section.append(covered);
+      }
+    }
+    if (!supported) {
+      section.append(element("p", "field-hint", loc("请更新并重启本机服务后修正未知时间。")));
+      panel.append(section); return;
+    }
+    const totalEstimate = Boolean(result.manual_entry && result.manual_entry.kind === "daily_total");
+    if (!result.unknown_correction_available && (candidates.length || corrections.length || coveredUnknown || otherUnknown || overridden.length)) section.append(element("p", "field-hint", loc(totalEstimate ? "当天按总工时估算；若要改成具体时段，请先记下或备份当前总时长，再撤销当天估算。" : result.unknown_correction_reason || "当前状态不支持局部修正；原始记录仍然保留。")));
+    if (candidates.length && result.unknown_correction_available) section.append(element("p", "field-hint", loc("在此未知区间内选择要确认的部分。其他时段和原始记录保持不变。")));
+    if (result.unknown_has_clock_change) section.append(element("p", "field-hint", loc("当天时钟发生变化；重复、不存在或跨越变化的时段暂不能修正，下面仅列出可安全修正的范围。")));
+    const cutoff = date === today ? result.edit_cutoff : null;
+    const list = element("ul", "unknown-review-list");
+    const nightList = element("ul", "unknown-review-list");
+    const choices = (totalEstimate ? [] : candidates.concat(nightCandidates)).flatMap(function (segment) {
+      const ranges = result.unknown_correction_available ? unknownEditableRanges(segment, date, timezone, cutoff, result.unknown_safe_ranges) : [];
+      return ranges.length ? ranges.map(function (range) { return {segment: segment, range: range}; }) : [{segment: segment, range: null}];
+    });
+    choices.forEach(function (choice) {
+      const segment = choice.segment, range = choice.range;
+      const item = element("li", "unknown-review-item");
+      const original = segmentTime(segment.start, date) + "–" + segmentTime(segment.end, date);
+      const title = element("span", "unknown-review-period", (result.unknown_has_clock_change && range ? loc("可修正范围") + " " + range.start + "–" + range.end + " · " : "") + original + " · " + loc(nightPauseUnknownLabel(segment) || (segment.source === "sleep_unknown" ? "睡眠未知" : "VPN 未知")));
+      const action = element("button", "secondary-button unknown-review-open", loc("修正未知时段")); action.type = "button";
+      action.disabled = busy || !range;
+      const unavailableReason = result.unknown_correction_available ? (result.unknown_has_clock_change ? "这一段没有可安全修正的完整分钟。" : "已按分钟向内取整，不满一分钟的片段暂不可修正。") : result.manual_entry && result.manual_entry.kind === "daily_total" ? "当天按总工时估算；若要改成具体时段，请先记下或备份当前总时长，再撤销当天估算。" : result.unknown_correction_reason || "当前状态不支持局部修正；原始记录仍然保留。";
+      if (!range) { action.dataset.unknownNoRange = "true"; action.title = loc(unavailableReason); }
+      const key = segment.start + "/" + segment.end + (range ? "/" + range.start + "/" + range.end : "");
+      action.addEventListener("click", function () {
+        if (busy || privacyHidden() || !range) return;
+        if (unknownDraftDirty() && unknownDraft && unknownDraft.key !== key &&
+            !window.confirm(loc("这一天有尚未保存的修改。放弃这些修改并继续？"))) return;
+        if (dirty()) { showError(loc("请先保存或撤销工作时段草稿，再修正未知时间。")); return; }
+        unknownDraft = { date: date, key: key, originalStart: range.start,
+          originalEnd: range.end, start: range.start, end: range.end, changed: false, revision: result.unknown_revision };
+        renderDayPanel(date, result, dayWasPrefilled);
+        const input = panel.querySelector(".unknown-review-editor input[type=time]"); if (input) input.focus();
+      });
+      item.append(title, action);
+      if (!range) item.append(element("p", "field-hint", loc(unavailableReason)));
+      (nightPauseUnknownLabel(segment) ? nightList : list).append(item);
+      if (range && unknownDraft && unknownDraft.date === date && unknownDraft.key === key) {
+        const editor = element("div", "unknown-review-editor");
+        const hint = element("p", "field-hint", loc("已按分钟向内取整，不满一分钟的片段暂不可修正。"));
+        if (segment.source === "sleep_unknown") editor.append(element("p", "field-hint", loc("睡眠尚未结束时无法确认，请唤醒后重试。")));
+        const fields = element("div", "unknown-review-fields");
+        const firstLabel = element("label", "", loc("开始时间"));
+        const first = element("input"); first.type = "time"; first.step = "60"; first.value = unknownDraft.start;
+        firstLabel.append(first);
+        const lastLabel = element("label", "", loc("结束时间"));
+        const last = element("input"); last.type = "time"; last.step = "60"; last.value = unknownDraft.end === "24:00" ? "23:59" : unknownDraft.end;
+        last.dataset.unknownEnd = "true";
+        lastLabel.append(last); fields.append(firstLabel, lastLabel);
+        let midnight = null;
+        if (range.end === "24:00") {
+          const midnightLabel = element("label", "unknown-review-midnight");
+          midnight = element("input"); midnight.type = "checkbox"; midnight.dataset.unknownMidnight = "true"; midnight.checked = unknownDraft.end === "24:00";
+          midnightLabel.append(midnight, document.createTextNode(loc("结束于次日 00:00"))); fields.append(midnightLabel);
+          last.disabled = midnight.checked || busy;
+        }
+        const error = element("p", "form-error"); error.setAttribute("role", "alert"); error.hidden = true;
+        const controls = element("div", "unknown-review-actions");
+        const saveWork = element("button", "primary-button", loc("计为工作")); saveWork.type = "button";
+        const saveOff = element("button", "secondary-button", loc("标记为未工作")); saveOff.type = "button";
+        const cancel = element("button", "secondary-button", loc("取消")); cancel.type = "button";
+        function changed() {
+          if (!unknownDraft) return;
+          unknownDraft.start = first.value;
+          unknownDraft.end = midnight && midnight.checked ? "24:00" : last.value;
+          unknownDraft.changed = unknownDraft.start !== unknownDraft.originalStart || unknownDraft.end !== unknownDraft.originalEnd;
+          last.disabled = busy || Boolean(midnight && midnight.checked); error.hidden = true;
+        }
+        first.addEventListener("input", changed); last.addEventListener("input", changed);
+        if (midnight) midnight.addEventListener("change", changed);
+        cancel.addEventListener("click", function () { resetUnknownDraft(); renderDayPanel(date, result, dayWasPrefilled); });
+        async function save(state) {
+          if (busy || privacyHidden() || !unknownDraft || date !== selectedDate || result !== dayData) return;
+          if (dirty()) { error.textContent = loc("请先保存或撤销工作时段草稿，再修正未知时间。"); error.hidden = false; return; }
+          changed();
+          const start = unknownDraft.start, end = unknownDraft.end;
+          try {
+            if (minute(start, false) < minute(range.start, false) || minute(end, true) > minute(range.end, true) || minute(end, true) <= minute(start, false)) throw new Error();
+          } catch (_) { error.textContent = loc("请在所选未知区间内填写有效的开始和结束时间。"); error.hidden = false; return; }
+          const question = loc("确认将 ") + date + loc(" 的 ") + start + "–" + end + loc(state === "work" ? " 标记为工作并计入工时？" : " 标记为未工作且不计入工时？") + "\n\n" + loc("未知时间暂按 0 工时估算；确认为工作后会增加工时并重新计算时薪。") + "\n\n" + loc("若选择的未知时间处于夜间自动暂停范围，手动确认会覆盖该规则，仅作用于所选范围。");
+          if (!window.confirm(question)) return;
+          if (busy || privacyHidden() || date !== selectedDate || result !== dayData || !unknownDraft || unknownDraft.revision !== result.unknown_revision) return;
+          showError(""); setBusy(true);
+          try {
+            await request("/api/unknown-corrections", { date: date, start: start, end: end, state: state, revision: result.unknown_revision });
+            await refreshAfterUnknown(loc("已修正未知时段"));
+          } catch (failure) { error.textContent = failure.message || loc("操作失败，请重试。"); error.hidden = false; }
+          finally { setBusy(false); }
+        }
+        saveWork.addEventListener("click", function () { save("work"); });
+        saveOff.addEventListener("click", function () { save("nonwork"); });
+        controls.append(saveWork, saveOff, cancel); editor.append(hint, fields, error, controls); item.append(editor);
+      }
+    });
+    if (candidates.length && !totalEstimate) section.append(list);
+    if (nightCandidates.length) {
+      const nightDetails = element("details", "night-work-review");
+      nightDetails.append(element("summary", "", loc("手动确认夜间工作")));
+      nightDetails.append(element("p", "field-hint", loc("夜间暂停期间默认不计工时；只有确实工作时才需要在这里手动确认。原始 VPN 状态可在下方查看。")));
+      if (totalEstimate) nightDetails.append(element("p", "field-hint", loc("当天按总工时估算；若要改成具体时段，请先记下或备份当前总时长，再撤销当天估算。")));
+      else nightDetails.append(nightList);
+      section.append(nightDetails);
+    }
+    if (corrections.length) {
+      section.append(element("h5", "", loc("已单独确认")));
+      section.append(element("p", "field-hint", loc("更改时区前请先撤销所有日期的单独确认，其他设置不受影响。")));
+      const confirmed = element("ul", "unknown-review-list");
+      corrections.forEach(function (correction) {
+        const item = element("li", "unknown-review-item");
+        item.append(element("span", "unknown-review-period", correction.start + "–" + correction.end + " · " + loc(correction.state === "work" ? "计入工作" : "未计入工作")));
+        const undo = element("button", "secondary-button unknown-review-open", loc("撤销确认")); undo.type = "button";
+        undo.title = loc("撤销确认后恢复原始记录，实际状态可能已变化。"); undo.disabled = busy;
+        undo.addEventListener("click", async function () {
+          if (busy || privacyHidden() || date !== selectedDate || result !== dayData) return;
+          if (dirty()) { showError(loc("请先保存或撤销工作时段草稿，再修正未知时间。")); return; }
+          if (unknownDraftDirty()) { showError(loc("请先保存或取消未知时段修正。")); return; }
+          showError(""); setBusy(true);
+          try {
+            await request("/api/unknown-corrections/delete", { date: date, id: correction.id, revision: result.unknown_revision });
+            await refreshAfterUnknown(loc("已撤销确认，恢复原始记录"));
+          } catch (failure) { showError(failure.message || loc("操作失败，请重试。")); }
+          finally { setBusy(false); }
+        });
+        item.append(undo); confirmed.append(item);
+      });
+      section.append(confirmed);
+    }
+    panel.append(section);
   }
   function cutoffTime(value) {
     if (!Number.isFinite(value)) return "";
@@ -669,11 +1033,12 @@
         details.append(summary, element("p", "manual-active-tooltip"));
         box.prepend(details);
       }
-      const locked = trackingTime(activeTracking.locked_from);
-      details.querySelector("summary").title = loc("此时段正在自动记录，暂时不能修正；结束后重新打开即可修改。");
-      details.querySelector(".manual-active-title").textContent = loc("第 ") + ($("manual-interval-rows").children.length + 1) + loc(" 段 · 正在自动记录 · 暂不可修正");
+      const snapshotEditable = Boolean(dayData && dayData.active_snapshot_edit_supported);
+      const locked = snapshotEditable ? trackingTime(dayData.active_tracking && dayData.active_tracking.locked_from) : trackingTime(activeTracking.locked_from);
+      details.querySelector("summary").title = snapshotEditable ? loc("从 ") + locked + loc(" 起保留真实自动采样（最近确认 ") + trackingTime(activeTracking.last_confirmed, true) + loc("）；此段独立保留，编辑上方已记录的部分不会覆盖它。") : loc("此时段正在自动记录，暂时不能修正；结束后重新打开即可修改。");
+      details.querySelector(".manual-active-title").textContent = snapshotEditable ? activeSnapshotTitle($("manual-interval-rows").children.length + 1) : loc("第 ") + ($("manual-interval-rows").children.length + 1) + loc(" 段 · 正在自动记录 · 暂不可修正");
       details.querySelector(".manual-active-time").textContent = loc("保护范围 ") + locked + loc(" – 至今");
-      const explanation = loc("从 ") + locked + loc(" 起保留自动记录（最近确认 ") + trackingTime(activeTracking.last_confirmed, true) + loc("），此段暂时不能修正；连接结束后重新打开即可修改。起点按分钟向前取整保护。");
+      const explanation = snapshotEditable ? loc("从 ") + locked + loc(" 起保留真实自动采样（最近确认 ") + trackingTime(activeTracking.last_confirmed, true) + loc("）；此段独立保留，编辑上方已记录的部分不会覆盖它。") : loc("从 ") + locked + loc(" 起保留自动记录（最近确认 ") + trackingTime(activeTracking.last_confirmed, true) + loc("），此段暂时不能修正；连接结束后重新打开即可修改。起点按分钟向前取整保护。");
       details.querySelector(".manual-active-tooltip").textContent = explanation;
     } else {
       const details = box.querySelector(".manual-active-card"); if (details) details.remove();
@@ -718,11 +1083,18 @@
       const result = await request("/api/history-day?date=" + encodeURIComponent(date));
       if (!dialog.open || sequence !== dayRequest || date !== selectedDate) return;
       const nextActive = result.active_tracking || null;
-      if (Boolean(nextActive) !== Boolean(activeTracking)) {
+      const supportsSnapshot = Boolean(dayData && dayData.active_snapshot_edit_supported);
+      if ((supportsSnapshot && result.active_snapshot_edit_supported !== true) ||
+          !sameTrackingRun(activeTracking, nextActive, supportsSnapshot)) {
         if (dirty()) {
           // Do not reinterpret an in-progress manual draft as a different
           // protected range when collection starts or stops.
           freezeConflictDraft(); presentTrackingConflict = true;
+        } else if (unknownDraft) {
+          // Preserve an open unknown-time editor while the live state changes;
+          // its server-side revision and range are still checked on save.
+          activeTracking = nextActive;
+          trackingStatusUnavailable = false;
         } else {
           activeTracking = nextActive;
           trackingStatusUnavailable = false;
@@ -797,18 +1169,19 @@
   panel.append(element("h4", "", loc("当天记录分段")));
   panel.append(element("p", "field-hint", result.manual_entry && result.manual_entry.kind === "daily_total" ? loc("当天按手动总小时估算，以下采样分段不能代表该估算的具体时间。时间为 ") + timezone + loc("。") : loc("以下是实际采样与手动记录计算后的分段；未确认状态不会算作已连接。时间为 ") + timezone + loc("。")));
   const names = { connected: loc("已连接"), disconnected: loc("已断开"), unknown: loc("未知") };
-  const sources = { vpn: "VPN", manual: loc("手动"), manual_override: loc("手动修正"), manual_paused: loc("手动暂停"), night_paused: loc("夜间暂停"), sleep_estimate: loc("睡眠估算"), sleep_paused: loc("睡眠暂停"), sleep_unknown: loc("睡眠未知") };
+  const sources = { vpn: "VPN", manual: loc("手动"), manual_override: loc("手动修正"), unknown_correction: loc("局部修正"), manual_paused: loc("手动暂停"), night_paused: loc("夜间暂停"), sleep_estimate: loc("睡眠估算"), sleep_paused: loc("睡眠暂停"), sleep_unknown: loc("睡眠未知") };
   if (!Array.isArray(result.segments) || !result.segments.length) panel.append(element("p", "field-hint", loc("没有可展示的具体时段；按总小时估算的记录不会虚构分段。")));
   else {
     const list = element("ul", "history-segment-list");
     result.segments.forEach(function (segment) {
       const row = element("li"), time = element("span", "history-segment-time", segmentTime(segment.start, date) + "–" + segmentTime(segment.end, date));
-      const state = segment.source === "manual_override" ? (segment.state === "connected" ? loc("已计入") : loc("未计入")) : segment.source === "sleep_paused" || segment.source === "night_paused" || segment.source === "manual_paused" ? loc("未计入") : segment.source === "sleep_estimate" ? loc("已计入") : names[segment.state] || segment.state || loc("未知");
-      row.append(time, element("span", "", (sources[segment.source] || segment.source || loc("记录")) + " · " + state));
+      const state = segment.source === "manual_override" || segment.source === "unknown_correction" ? (segment.state === "connected" ? loc("已计入") : loc("未计入")) : segment.source === "sleep_paused" || segment.source === "night_paused" || segment.source === "manual_paused" ? loc("未计入") : segment.source === "sleep_estimate" ? loc("已计入") : names[segment.state] || segment.state || loc("未知");
+      row.append(time, element("span", "", nightPauseUnknownLabel(segment) ? loc(nightPauseUnknownLabel(segment)) : (sources[segment.source] || segment.source || loc("记录")) + " · " + state));
       list.append(row);
     });
     panel.append(list);
   }
+  renderUnknownReview(panel, date, result);
   if (Array.isArray(result.protected_tail_intervals) && result.protected_tail_intervals.length) {
     const tails = element("p", "field-hint history-protected-tail");
     tails.textContent = loc("已保存的截止后手动工作：") + result.protected_tail_intervals.map(function (span) {
@@ -827,7 +1200,8 @@
   if (result.manual_entry && result.manual_entry.kind === "intervals_override") {
     const restore = element("button", "secondary-button history-restore", loc("撤销当天修正")); restore.type = "button"; restore.disabled = busy;
     restore.addEventListener("click", async function () {
-      if (busy || date !== selectedDate || !discardDraft() || !window.confirm(loc("撤销当天修正并恢复修正前的记录？原始 VPN 采样不受影响。"))) return;
+      const keep = Array.isArray(result.unknown_corrections) && result.unknown_corrections.length ? loc("；单独确认的未知时段会保留") : "";
+      if (busy || date !== selectedDate || !discardDraft() || !window.confirm(loc("撤销当天修正并恢复修正前的记录？原始 VPN 采样不受影响。") + keep)) return;
       showError(""); setBusy(true);
       try { const result = await request("/api/manual-entries/delete", { date: date }); await afterManualChange(result, loc("已撤销当天修正")); }
       catch (error) { showError(error.message); }
@@ -842,9 +1216,9 @@
       form.elements.kind.value = "intervals_override";
       renderIntervals(dayData.editable_intervals); showError(""); updateFields();
     });
-    panel.append(button, element("p", "field-hint history-edit-snapshot-hint", (prefilled ? loc("已将当天已计时段填入编辑器。") : loc("可将当天已计时段填入编辑器。")) + loc("自动采样精确到秒，填入时按分钟取整；请核对并调整后保存。") + (date === today ? loc("修正截至 ") + cutoffTime(result.edit_cutoff) + loc("，其后继续自动记录；重新打开可刷新截止时间。") : loc("保存后仅修正时段计工时，其余时间（包括未知时间）均不计入。")) + loc("原始 VPN 记录保留，可撤销恢复。")));
+    panel.append(button, element("p", "field-hint history-edit-snapshot-hint", (prefilled ? loc("已将当天已计时段填入编辑器。") : loc("可将当天已计时段填入编辑器。")) + loc("自动采样精确到秒，填入时按分钟取整；请核对并调整后保存。") + (date === today ? loc("修正截至 ") + cutoffTime(result.edit_cutoff) + loc("，其后的记录按实际状态保留；重新打开可刷新截止时间。") : loc("保存后仅修正时段计工时，其余时间（包括未知时间）均不计入。")) + loc("原始 VPN 记录保留，可撤销恢复。")));
   } else if (result.editable_reason) panel.append(element("p", "field-hint", loc(result.editable_reason)));
-  else if (date === today) panel.append(element("p", "field-hint history-edit-snapshot-hint", loc("今天的修正截至 ") + cutoffTime(result.edit_cutoff) + loc("，其后继续自动记录；重新打开可刷新截止时间。")));
+  else if (date === today) panel.append(element("p", "field-hint history-edit-snapshot-hint", loc("今天的修正截至 ") + cutoffTime(result.edit_cutoff) + loc("，其后的记录按实际状态保留；重新打开可刷新截止时间。")));
     Array.from(panel.querySelectorAll("details")).forEach(function (item, index) { if (expanded[index]) item.open = true; });
   }
   function showError(message) { $("manual-error").textContent = loc(message); $("manual-error").hidden = !message; }
@@ -854,7 +1228,7 @@
       prompt.setAttribute("aria-label", loc("确认手动工作时间"));
       prompt.append(element("h3", "", loc("确认手动工作时间")));
       prompt.append(element("p", "", loc("修正范围截至 ") + limit + loc("。")));
-      prompt.append(element("p", "", start + "–" + end + loc(" 将作为你手动填写的工作时间计入。原始记录、未填写的未知时间和之后的自动记录会保留。")));
+      prompt.append(element("p", "", start + "–" + end + loc(" 将作为你手动填写的工作时间计入。原始记录、截止后未填写的未知时间及之后的自动记录会保留。")));
       const actions = element("div", "manual-tail-confirm-actions");
       const cancel = element("button", "secondary-button", loc("继续编辑")); cancel.type = "button";
       const accept = element("button", "primary-button", loc("确认保存")); accept.type = "button";
@@ -890,9 +1264,13 @@
   function recordUndo(before, group) { undo.record(before, undoState(), group); }
   function fingerprint() { return draftFingerprint(draft(), Boolean(presentRow)); }
   function dirty() { return Boolean(baseline && (rebasePending || fingerprint() !== baseline)); }
-  function discardDraft() { return !dirty() || window.confirm(loc("这一天有尚未保存的修改。放弃这些修改并继续？")); }
+  function discardDraft() {
+    if (!dirty() && !unknownDraftDirty()) return true;
+    if (!window.confirm(loc("这一天有尚未保存的修改。放弃这些修改并继续？"))) return false;
+    resetUnknownDraft(); return true;
+  }
   function previousEntry() {
-    return entries.filter(function (entry) { return entry.date < selectedDate && (selectedDate !== today || entry.kind === "intervals"); })
+    return entries.filter(function (entry) { return !unknownOnlyEntry(entry) && entry.date < selectedDate && (selectedDate !== today || entry.kind === "intervals"); })
       .sort(function (a, b) { return b.date.localeCompare(a.date); })[0];
   }
   function setBusy(value) { busy = value; updateFields(); renderCalendar(); }
@@ -944,7 +1322,7 @@
     const current = currentTimeChoice(selectedDate, today, timezone, 0, 1, false);
     if (!current) return 1440;
     let limit = minute(current, false);
-    const locked = activeTracking && trackingTime(activeTracking.locked_from);
+    const locked = activeTracking && dayData && dayData.active_snapshot_edit_supported ? cutoffTime(dayData.edit_cutoff) : activeTracking && trackingTime(activeTracking.locked_from);
     if (locked) limit = Math.min(limit, minute(locked, false));
     if (dayData && Array.isArray(dayData.protected_tail_intervals) && dayData.protected_tail_intervals.length) {
       const cutoff = cutoffTime(dayData.edit_cutoff);
@@ -978,32 +1356,48 @@
     row.querySelector(".manual-end-present span").textContent = loc("结束");
     row.querySelector(".manual-present-label").textContent = loc("至今");
     const bounds = intervalWindow(rows(), index, editLimit());
+    const center = row.dataset.zoomCenter === undefined ? null : Number(row.dataset.zoomCenter);
+    const visible = intervalZoomWindow(bounds, center);
     const startSlider = row.querySelector('[data-slider="start"]'), endSlider = row.querySelector('[data-slider="end"]');
-    [startSlider, endSlider].forEach(function (slider) { slider.min = bounds.min; slider.max = bounds.max; slider.step = 1; });
+    [startSlider, endSlider].forEach(function (slider) { slider.min = visible.min; slider.max = visible.max; slider.step = 1; });
     startSlider.value = start; endSlider.value = end;
+    startSlider.hidden = start < visible.min || start > visible.max;
+    endSlider.hidden = end < visible.min || end > visible.max;
     row.dataset.start = startText; row.dataset.end = endText;
-    // A collection-state change while editing freezes the original draft.
-    // Show the final row as present without changing its saved end; the
-    // warning blocks saving until the user can reconcile the snapshot.
-    const conflictPresent = presentTrackingConflict && (!activeTracking || trackingStatusUnavailable) && row === $("manual-interval-rows").lastElementChild;
     const projectedPresent = row === presentRow && !(presentTrackingConflict && activeTracking && !trackingStatusUnavailable);
-    const isPresent = (projectedPresent || conflictPresent) && Boolean(currentTimeChoice(selectedDate, today, timezone, 0, 1, false));
-    endSlider.disabled = busy || isPresent || row === presentRow;
+    const isPresent = projectedPresent && Boolean(currentTimeChoice(selectedDate, today, timezone, 0, 1, false));
+    startSlider.disabled = busy || startSlider.hidden;
+    endSlider.disabled = busy || endSlider.hidden || isPresent || row === presentRow;
     startSlider.setAttribute("aria-valuetext", startText); endSlider.setAttribute("aria-valuetext", isPresent ? loc("至今") : endText);
     row.querySelector(".interval-slider-values").textContent = startText + " — " + (isPresent ? loc("至今") : endText);
     row.querySelector(".manual-end-fixed").hidden = isPresent;
     row.querySelector(".manual-end-present").hidden = !isPresent;
     row.querySelector(".manual-present-hint").hidden = !isPresent;
-    row.querySelector(".manual-present-hint").textContent = conflictPresent ? loc("自动记录状态已变化。草稿中这一段的原结束时间为 ") + endText + loc("；请先记下草稿再重新打开工作历史。") : loc("手动预览随时间更新；保存时截止当下，之后由自动计时决定。");
+    row.querySelector(".manual-present-hint").textContent = loc("手动预览随时间更新；保存时截止当下，之后由自动计时决定。");
     row.querySelector(".interval-slider-hint").textContent = isPresent ? loc("拖动开始时间；结束时间为至今。") : loc("拖动两端或用方向键按分钟调整，点击轨道可定位。");
     const info = row.querySelector(".interval-window-hint");
     info.textContent = bounds.conflict ? loc("时段有重叠、顺序不对或超出可调整范围，请调整或移除后再保存。") : loc("可调整范围 ") + clock(bounds.min) + "–" + clock(bounds.max) + loc("；不会越过相邻时段。");
     info.classList.toggle("is-conflict", bounds.conflict);
     if (bounds.conflict) info.setAttribute("role", "alert"); else info.removeAttribute("role");
-    row.querySelectorAll(".interval-slider-ticks span").forEach(function (tick, i) { tick.textContent = clock(Math.round(bounds.min + (bounds.max - bounds.min) * i / 4)); });
+    row.querySelectorAll(".interval-slider-ticks span").forEach(function (tick, i) { tick.textContent = clock(Math.round(visible.min + (visible.max - visible.min) * i / 4)); });
+    const zoom = row.querySelector(".interval-zoom");
+    zoom.querySelector(".interval-zoom-label").textContent = loc("精细调整");
+    const full = zoom.querySelector('[data-zoom="all"]'), first = zoom.querySelector('[data-zoom="start"]'), last = zoom.querySelector('[data-zoom="end"]');
+    const previous = zoom.querySelector('[data-zoom="previous"]'), next = zoom.querySelector('[data-zoom="next"]');
+    full.textContent = loc("全范围"); first.textContent = loc("放大开始"); last.textContent = loc("放大结束");
+    previous.setAttribute("aria-label", loc("向前移动一小时")); previous.title = loc("向前移动一小时");
+    next.setAttribute("aria-label", loc("向后移动一小时")); next.title = loc("向后移动一小时");
+    full.disabled = busy || !visible.zoomed; first.disabled = busy || bounds.max - bounds.min <= 120;
+    last.disabled = busy || isPresent || bounds.max - bounds.min <= 120;
+    previous.disabled = busy || !visible.zoomed || visible.min <= bounds.min;
+    next.disabled = busy || !visible.zoomed || visible.max >= bounds.max;
+    row.querySelector(".interval-zoom-range").textContent = visible.zoomed ? loc("显示范围 ") + clock(visible.min) + "–" + clock(visible.max) +
+      (startSlider.hidden || endSlider.hidden ? loc("；有端点在显示范围外，可用对应按钮定位。") : "") : "";
     const fill = row.querySelector(".interval-slider-fill");
-    const width = bounds.max - bounds.min;
-    const startRatio = (start - bounds.min) / width, spanRatio = Math.max(0, end - start) / width;
+    const width = visible.max - visible.min;
+    const fillStart = Math.min(visible.max, Math.max(visible.min, start));
+    const fillEnd = Math.max(visible.min, Math.min(visible.max, end));
+    const startRatio = (fillStart - visible.min) / width, spanRatio = Math.max(0, fillEnd - fillStart) / width;
     // Native range thumbs travel between their centres, inset by half the
     // 28px thumb width at either end of the input.
     fill.style.left = "calc(" + (startRatio * 100) + "% + 14px - " + (28 * startRatio) + "px)";
@@ -1012,7 +1406,7 @@
   }
   function applySlider(row, side, value) {
     if (busy) return;
-    if (side === "end" && (row === presentRow || presentTrackingConflict && (!activeTracking || trackingStatusUnavailable) && row === $("manual-interval-rows").lastElementChild)) return;
+    if (side === "end" && row === presentRow) return;
     const all = Array.from($("manual-interval-rows").children), index = all.indexOf(row), values = rows(), before = undoState();
     // Dropdown change fires after its value changed. Keep the previous row as
     // the constraint reference so moving into a neighbour cannot bypass it.
@@ -1032,6 +1426,11 @@
     bindPresentRow();
     const daily = form.elements.kind.value === "daily_total";
     form.querySelectorAll("input,select,button").forEach(function (control) { control.disabled = busy; });
+    form.querySelectorAll('[data-unknown-no-range="true"]').forEach(function (control) { control.disabled = true; });
+    form.querySelectorAll(".unknown-review-editor").forEach(function (editor) {
+      const end = editor.querySelector('[data-unknown-end="true"]'), midnight = editor.querySelector('[data-unknown-midnight="true"]');
+      if (end) end.disabled = busy || Boolean(midnight && midnight.checked);
+    });
     form.elements.kind.querySelector('[value="daily_total"]').disabled = selectedDate === today;
     form.elements.kind.querySelector('[value="intervals_override"]').disabled = selectedDate === today && dayData && dayData.today_override_available === false;
     const existingForType = entries.find(function (entry) { return entry.date === selectedDate; });
@@ -1058,9 +1457,9 @@
     $("save-manual").textContent = existing ? loc("保存修改") : loc("保存手动记录");
     $("manual-add-interval").disabled = busy || $("manual-interval-rows").children.length >= 12;
     undoButton.disabled = busy || privacyHidden() || !undo.peek(selectedDate);
-    closedPresent.hidden = !presentClosed || selectedDate !== today || Boolean(activeTracking) || form.elements.kind.value === "daily_total" || !currentTimeChoice(selectedDate, today, timezone, 0, 1, false);
+    closedPresent.hidden = true;
     const expiredToday = selectedDate === today && today && !currentTimeChoice(selectedDate, today, timezone, 0, 1, false);
-    $("manual-date-hint").textContent = expiredToday ? loc("日期已变化，原来的今日修正范围不能再保存。草稿仍在，请先记录内容再重新打开工作历史。") : loc("按 ") + (timezone || loc("本机时区")) + loc(" 计算。") + (existing ? loc("已加载当天记录，可直接修改。") : "") + (form.elements.kind.value === "intervals_override" ? (selectedDate === today ? loc("修正截至 ") + (cutoffTime(dayData && dayData.edit_cutoff) || loc("加载中")) + loc("，其后继续自动记录。") : loc("修正后仅所填时段计工时，其余时间（包括未知时间）不计入。")) + loc("原始 VPN 记录保留。") : selectedDate === today ? loc("今天只记录已经经过的部分。") : "");
+    $("manual-date-hint").textContent = expiredToday ? loc("日期已变化，原来的今日修正范围不能再保存。草稿仍在，请先记录内容再重新打开工作历史。") : loc("按 ") + (timezone || loc("本机时区")) + loc(" 计算。") + (existing ? loc("已加载当天记录，可直接修改。") : "") + (form.elements.kind.value === "intervals_override" ? (selectedDate === today ? loc("修正截至 ") + (cutoffTime(dayData && dayData.edit_cutoff) || loc("加载中")) + loc("，其后的记录按实际状态保留。") + loc("截止前尚未列出的时间（包括未知时间）不会计入工时；原始记录会保留，可撤销修正。") : loc("修正后仅所填时段计工时，其余时间（包括未知时间）不计入。")) + loc("原始 VPN 记录保留。") : selectedDate === today ? loc("今天只记录已经经过的部分。") : "");
     const previous = previousEntry();
     $("manual-copy-previous").disabled = busy || !previous;
     $("manual-copy-previous").textContent = previous ? loc("沿用 ") + previous.date.replaceAll("-", "/") + loc(" 的手动记录") : loc("还没有可沿用的更早手动记录");
@@ -1170,6 +1569,21 @@
     presentEnd.hidden = true; pair.append(presentEnd);
     row.append(pair);
     const editor = element("div", "interval-slider"), values = element("div", "interval-slider-values");
+    const zoom = element("div", "interval-zoom");
+    zoom.append(element("span", "interval-zoom-label", loc("精细调整")));
+    [["all", loc("全范围")], ["start", loc("放大开始")], ["end", loc("放大结束")], ["previous", "←"], ["next", "→"]].forEach(function (item) {
+      const button = element("button", "interval-zoom-button", item[1]);
+      button.type = "button"; button.dataset.zoom = item[0];
+      button.addEventListener("click", function () {
+        if (busy) return;
+        const current = row.querySelector('[data-slider="start"]');
+        if (item[0] === "all") delete row.dataset.zoomCenter;
+        else if (item[0] === "start" || item[0] === "end") row.dataset.zoomCenter = String(minute(row.dataset[item[0]], item[0] === "end"));
+        else row.dataset.zoomCenter = String((Number(current.min) + Number(current.max)) / 2 + (item[0] === "previous" ? -60 : 60));
+        syncIntervalRow(row);
+      });
+      zoom.append(button);
+    });
     const rail = element("div", "interval-slider-rail"), fill = element("span", "interval-slider-fill"); rail.append(fill);
     ["start", "end"].forEach(function (side) {
       const slider = element("input", "interval-slider-handle interval-slider-" + side);
@@ -1185,13 +1599,16 @@
       if (usableWidth <= 0) return;
       const min = Number(slider.min), max = Number(slider.max);
       const value = Math.round(min + Math.max(0, Math.min(1, (event.clientX - bounds.left - inset) / usableWidth)) * (max - min));
-      const start = Number(slider.value), end = Number(row.querySelector('[data-slider="end"]').value);
-      const side = row === presentRow || Math.abs(value - start) <= Math.abs(value - end) ? "start" : "end";
+      const endSlider = row.querySelector('[data-slider="end"]');
+      if (slider.hidden && endSlider.hidden) return;
+      const start = minute(row.dataset.start, false), end = minute(row.dataset.end, true);
+      const side = endSlider.hidden || row === presentRow ? "start" : slider.hidden ? "end" : Math.abs(value - start) <= Math.abs(value - end) ? "start" : "end";
       applySlider(row, side, value);
     });
     const ticks = element("div", "interval-slider-ticks"); for (let tick = 0; tick < 5; tick++) ticks.append(element("span", "", ""));
     const windowHint = element("p", "interval-window-hint"); windowHint.setAttribute("aria-live", "polite");
-    editor.append(values, rail, ticks, element("p", "interval-slider-hint", loc("拖动两端或用方向键按分钟调整。")), windowHint);
+    const zoomRange = element("p", "interval-zoom-range"); zoomRange.setAttribute("aria-live", "polite");
+    editor.append(values, zoom, rail, ticks, zoomRange, element("p", "interval-slider-hint", loc("拖动两端或用方向键按分钟调整。")), windowHint);
     row.append(editor); $("manual-interval-rows").append(row); syncIntervalRow(row);
   }
   function renderIntervals(values, keepPresent) {
@@ -1210,6 +1627,7 @@
       return;
     }
     if (!force && value !== selectedDate && !discardDraft()) return;
+    if (selectedDate !== value) resetUnknownDraft();
     statusMessage(""); rebasePending = false; presentTrackingConflict = false; conflictSnapshot = null; undo.reset();
     const entry = entries.find(function (item) { return item.date === value; });
     presentClosed = Boolean(value === today && entry && entry.present_closed);
@@ -1238,7 +1656,9 @@
       button.classList.toggle("selected", day === current); button.classList.toggle("today", day === today); button.classList.toggle("has-entry", Boolean(entry));
       button.setAttribute("aria-pressed", String(day === current));
       let description = day.replaceAll("-", "/") + (day === today ? loc(" 今天") : "");
-      if (entry) {
+      if (unknownOnlyEntry(entry)) {
+        description += privacyHidden() ? loc("，已有手动记录，具体数字已隐藏") : loc("，已单独确认未知时段");
+      } else if (entry) {
         const hours = entry.kind === "daily_total" ? entry.hours : normalizeIntervals(entry.intervals, entry.kind === "intervals_override").minutes / 60;
         if (!privacyHidden()) button.append(element("small", "", Number(hours.toFixed(2)) + "h"));
         description += privacyHidden() ? loc("，已有手动记录，具体数字已隐藏") : loc("，已有补录 ") + formattedHours(Number(hours.toFixed(2)));
@@ -1277,15 +1697,17 @@
           const block = element("span", "manual-time-block"); block.style.left = range[0] / 1440 * 100 + "%";
           block.style.width = (range[1] - range[0]) / 1440 * 100 + "%"; block.title = clock(range[0]) + "–" + clock(range[1]); track.append(block);
         });
-        const lastIsPresent = Boolean(presentRow && !(presentTrackingConflict && activeTracking && !trackingStatusUnavailable) || presentTrackingConflict && (!activeTracking || trackingStatusUnavailable));
+      const lastIsPresent = Boolean(presentRow && !(presentTrackingConflict && activeTracking && !trackingStatusUnavailable));
         track.setAttribute("aria-label", loc("24 小时预览：") + normalized.intervals.map(function (item, index) { return item.start + "–" + (lastIsPresent && index === normalized.intervals.length - 1 ? loc("至今") : item.end); }).join(loc("、")));
       }
       $("manual-preview-total").textContent = formattedHours(Number((minutes / 60).toFixed(2)));
       const cutoff = cutoffTime(dayData && dayData.edit_cutoff);
-      const manualTail = todayOverride && (presentRow || presentClosed) && cutoff && normalized.intervals.length && normalized.intervals[normalized.intervals.length - 1].end > cutoff;
-      $("manual-preview-note").textContent = invalidOrder ? loc("时段有重叠或顺序不对，请调整或移除后再保存；原草稿不会自动改变。") : daily ? loc("按整天总量估算，不虚构具体时段。保存后替代当天合计工时。") : form.elements.kind.value === "intervals_override" ? (todayOverride ? loc("修正截至 ") + (cutoff || loc("加载中")) + loc("。") + (manualTail ? loc("所填末段超出截止的部分将另作手动工作，保存时请确认。") : loc("截止后继续自动记录。")) : loc("保存后以这些时段作为当天工时。")) + loc("原始 VPN 记录保留，可撤销修正。仅预览，保存后生效。") : loc("保存后与 VPN 工时去重。") + (selectedDate === today ? loc("今天只累计已过去的部分。") : "") + loc("仅预览，保存后生效。");
+      const manualTail = todayOverride && cutoff && normalized.intervals.length && normalized.intervals[normalized.intervals.length - 1].end > cutoff;
+      $("manual-preview-note").textContent = invalidOrder ? loc("时段有重叠或顺序不对，请调整或移除后再保存；原草稿不会自动改变。") : daily ? loc("按整天总量估算，不虚构具体时段。保存后替代当天合计工时。") : form.elements.kind.value === "intervals_override" ? (todayOverride ? loc("修正截至 ") + (cutoff || loc("加载中")) + loc("。") + (manualTail ? loc("所填末段超出截止的部分将另作手动工作，保存时请确认。") : loc("截止后的记录按实际状态保留。")) : loc("保存后以这些时段作为当天工时。")) + loc("原始 VPN 记录保留，可撤销修正。仅预览，保存后生效。") : loc("保存后与 VPN 工时去重。") + (selectedDate === today ? loc("今天只累计已过去的部分。") : "") + loc("仅预览，保存后生效。");
       if (todayOverride && dayData && Array.isArray(dayData.protected_tail_intervals) && dayData.protected_tail_intervals.length) $("manual-preview-note").textContent += loc("上方预览不含已保存的受保护时段；这些时段会继续保留。");
-      $("manual-preview-note").classList.toggle("manual-overlap-warning", invalidOrder);
+      const confirmedOverrides = form.elements.kind.value === "intervals_override" && dayData && Array.isArray(dayData.unknown_corrections) && dayData.unknown_corrections.length > 0;
+      if (confirmedOverrides) $("manual-preview-note").textContent += " " + loc("单独确认的时段优先于此预览和普通整日修正；如需修改，请先在上方撤销对应确认。");
+      $("manual-preview-note").classList.toggle("manual-overlap-warning", Boolean(invalidOrder || confirmedOverrides));
     } catch (error) {
       $("manual-preview-total").textContent = "—"; $("manual-preview-note").textContent = error.message;
       $("manual-preview-note").classList.remove("manual-overlap-warning");
@@ -1316,23 +1738,25 @@
     entries.slice().sort(function (a, b) { return b.date.localeCompare(a.date); }).forEach(function (entry) {
       const row = element("div", "manual-entry"), detail = element("div", "manual-entry-copy"), actions = element("div", "manual-entry-actions");
       detail.append(element("strong", "", entry.date));
-      detail.append(element("p", "", entry.kind === "daily_total" ? loc("手动估算 · ") + formattedHours(entry.hours) : (entry.kind === "intervals_override" ? loc("整日修正 · ") : loc("补充时段 · ")) + entry.intervals.map(function (item) { return item.start + "–" + item.end; }).join(loc("、"))));
+      detail.append(element("p", "", unknownOnlyEntry(entry) ? loc("仅单独确认未知时段") : entry.kind === "daily_total" ? loc("手动估算 · ") + formattedHours(entry.hours) : (entry.kind === "intervals_override" ? loc("整日修正 · ") : loc("补充时段 · ")) + entry.intervals.map(function (item) { return item.start + "–" + item.end; }).join(loc("、"))));
       if (entry.note) detail.append(element("p", "manual-entry-note", entry.note));
       const edit = element("button", "secondary-button", loc("编辑")); edit.type = "button"; edit.setAttribute("aria-label", loc("编辑 ") + entry.date + loc(" 的手动记录"));
       edit.addEventListener("click", function () { if (!busy && (entry.date !== selectedDate || discardDraft())) loadDate(entry.date, entry.date === selectedDate); });
       const remove = element("button", "secondary-button", loc("撤销")); remove.type = "button"; remove.setAttribute("aria-label", loc("撤销 ") + entry.date + loc(" 的手动记录"));
       remove.addEventListener("click", async function () {
-        if (busy || !discardDraft() || !window.confirm(entry.kind === "intervals_override" ? loc("撤销 ") + entry.date + loc(" 的修正并恢复修正前的记录？原始 VPN 采样不受影响。") : loc("撤销 ") + entry.date + loc(" 的手动记录？这一天会恢复使用原始 VPN 记录。"))) return;
+        const keep = Array.isArray(entry.unknown_corrections) && entry.unknown_corrections.length ? loc("；单独确认的未知时段会保留") : "";
+        if (busy || !discardDraft() || !window.confirm((entry.kind === "intervals_override" ? loc("撤销 ") + entry.date + loc(" 的修正并恢复修正前的记录？原始 VPN 采样不受影响。") : loc("撤销 ") + entry.date + loc(" 的手动记录？这一天会恢复使用原始 VPN 记录。")) + keep)) return;
         showError(""); setBusy(true);
         try { const result = await request("/api/manual-entries/delete", { date: entry.date }); await afterManualChange(result, loc("已撤销手动记录")); }
         catch (error) { showError(error.message); }
         finally { setBusy(false); }
       });
-      actions.append(edit, remove); row.append(detail, actions); list.append(row);
+      actions.append(edit); if (!unknownOnlyEntry(entry)) actions.append(remove); row.append(detail, actions); list.append(row);
     });
   }
   async function openManualHistory(targetDate) {
     if (busy || dialog.open) return;
+    resetUnknownDraft();
     csrfToken = ""; today = ""; baseline = ""; selectedDate = ""; privacyBrowseDate = ""; calendarMonth = "";
     $("manual-calendar-days").replaceChildren();
     showError(""); statusMessage(""); setBusy(true); dialog.showModal(); $("manual-loading").hidden = false;
@@ -1368,7 +1792,7 @@
         throw new Error(loc("日期或草稿已变化，未更新修正范围；请检查后重试。"));
       }
       const active = validateRefreshSnapshot(original, latest, date, zone);
-      if (Boolean(active) !== Boolean(activeTracking) && dirty()) {
+      if (!sameTrackingRun(activeTracking, active, Boolean(original.active_snapshot_edit_supported)) && dirty()) {
         freezeConflictDraft(); presentTrackingConflict = true; activeTracking = active;
         throw new Error(loc("自动记录状态已变化；草稿仍在，请先记下修改并重新打开工作历史。"));
       }
@@ -1399,6 +1823,7 @@
   form.addEventListener("submit", async function (event) {
     event.preventDefault(); if (busy || $("save-manual").disabled) return; showError(""); statusMessage("");
     try {
+      if (unknownDraftDirty()) throw new Error(loc("请先保存或取消未知时段修正。"));
       if (!csrfToken || !today) throw new Error(loc("工作记录尚未加载，请关闭后重试。"));
       if (selectedDate === today && !currentTimeChoice(selectedDate, today, timezone, 0, 1, false)) throw new Error(loc("日期已变化，不能保存之前的今日修正；草稿仍在，请先记录内容再重新打开工作历史。"));
       updatePresent(true);
@@ -1411,7 +1836,7 @@
       if (entry.kind === "intervals_override" && entry.date === today) {
         const limit = cutoffTime(entry.edit_cutoff);
         if (!limit || entry.intervals.some(function (span) { return span.end > limit; })) {
-          if ((presentRow || presentClosed) && limit) {
+          if (limit && entry.intervals.length) {
             const last = entry.intervals[entry.intervals.length - 1];
             if (activeTracking || trackingStatusUnavailable || presentTrackingConflict ||
                 entry.intervals.slice(0, -1).some(function (span) { return span.end > limit; })) {
@@ -1424,9 +1849,27 @@
             if (beforeConfirm !== JSON.stringify(draft()) || activeTracking || trackingStatusUnavailable || presentTrackingConflict ||
                 !currentTimeChoice(selectedDate, today, timezone, 0, 1, false)) throw new Error(loc("状态或草稿已变化，请核对后重试；草稿仍在。"));
             entry.present_end = last.end;
+            entry.present_closed = true;
           } else {
-          throw new Error(loc("今天修正的时段不能晚于截止时间 ") + (limit || loc("（未知）")) + loc("；之后的时段继续自动记录。"));
+          throw new Error(loc("今天修正的时段不能晚于截止时间 ") + (limit || loc("（未知）")) + loc("；之后的记录按实际状态保留。"));
           }
+        }
+      }
+      if (entry.kind === "intervals_override") {
+        const isToday = entry.date === today, snapshot = dayData, current = activeTracking;
+        if (isToday && snapshot && snapshot.active_snapshot_edit_supported) {
+          if (trackingStatusUnavailable || !sameTrackingRun(snapshot.active_tracking, current, true)) {
+            throw new Error(loc("自动记录状态或修正快照已变化，草稿仍在；请重新打开工作历史。"));
+          }
+          const fields = activeSnapshotFields(snapshot, current, timezone);
+          if (fields) Object.assign(entry, fields);
+        }
+        const draftBeforeConfirm = JSON.stringify(draft());
+        if (correctionMayAffectUnknown(snapshot, isToday ? entry.edit_cutoff : null) &&
+            !window.confirm(loc("确认保存修正？修正范围内仅列出的时段计入工时，其余时间（包括未知时间）不计入。原始采样及修正范围后的自动记录会保留，修正可以撤销。"))) return;
+        if (draftBeforeConfirm !== JSON.stringify(draft()) || snapshot !== dayData || current !== activeTracking ||
+            (isToday && (trackingStatusUnavailable || presentTrackingConflict || !currentTimeChoice(selectedDate, today, timezone, 0, 1, false)))) {
+          throw new Error(loc("自动记录状态或修正快照已变化，草稿仍在；请重新打开工作历史。"));
         }
       }
       setBusy(true);
@@ -1469,7 +1912,7 @@
   function goToday() { if (!busy && today) { if (privacyHidden()) loadDate(today); else if (today === selectedDate) { calendarMonth = today.slice(0, 7); renderCalendar(); } else loadDate(today); } }
   $("manual-today").addEventListener("click", goToday); $("new-manual").addEventListener("click", goToday);
   function close() {
-    if (!busy && discardDraft()) { baseline = ""; presentRow = null; dialog.close(); }
+    if (!busy && discardDraft()) { baseline = ""; presentRow = null; resetUnknownDraft(); dialog.close(); }
   }
   $("close-manual").addEventListener("click", close); $("cancel-manual").addEventListener("click", close);
   dialog.addEventListener("cancel", function (event) { event.preventDefault(); close(); });
@@ -1491,5 +1934,5 @@
     if (dayData && !dayLoading) renderDayPanel(selectedDate, dayData, dayWasPrefilled);
     renderEntries(); renderCalendar(); updateFields();
   });
-  window.addEventListener("beforeunload", function (event) { if (dialog.open && dirty()) { event.preventDefault(); event.returnValue = ""; } });
+  window.addEventListener("beforeunload", function (event) { if (dialog.open && (dirty() || unknownDraftDirty())) { event.preventDefault(); event.returnValue = ""; } });
 })();

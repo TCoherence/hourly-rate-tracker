@@ -14,7 +14,7 @@ Turn “I think I've been a bit busy” into numbers you can inspect for yoursel
 
 Open **`preview.html`** in the project folder, or launch the application and select **Demo**. The preview uses fictional data and does not write to your records.
 
-The interface supports English and Simplified Chinese. Choose a language at the top of the page, or follow the system language. Language selection does not change your currency, time zone or work-time rules.
+The interface supports English and Simplified Chinese. Choose a language at the top of the page, or follow the system language. Authorized browsers, the Mac app and floating pet share the preference across restarts. In system mode, each surface uses the Mac or browser language preference. Language selection does not change your currency, time zone or work-time rules.
 
 ![Dashboard in demo mode, with fictional salary and work-hour data](assets/dashboard-demo.jpg)
 
@@ -37,11 +37,12 @@ You can optionally enable launch at macOS login in Settings. Browser authorizati
 ## What can it show me?
 
 - **A timeline.** The app observes the local VPN connection state. Failed checks and unconfirmed sampling gaps remain unknown; they are not guessed to be work or rest.
-- **A work-history calendar.** Inspect sources, add or correct entries, split a work period, or merge adjacent periods. Merging across a gap prompts before the extra time is counted. An interval being automatically tracked is protected while active.
+- **A work-history calendar.** Inspect sources, add or correct entries, split or merge periods, and zoom in on either endpoint for precise adjustments. Edit the confirmed snapshot while new automatic samples remain protected.
+- **Review unknown time.** Confirm a selected part as work or non-work, and undo each confirmation independently; raw samples and other periods remain intact. To prevent confirmations from moving onto other records, undo all individual confirmations before changing the time zone.
 - **Two hourly rates.** The theoretical rate uses annual salary and annual paid hours. The actual rate divides allocated income by recorded work hours plus paid-leave credit. A single day without paid-leave credit and below one hour uses a one-hour minimum without changing the record; weekly and monthly totals are not rounded. Today, this week and this month can be compared with the preceding complete period. Salary changes are applied by effective date.
 - **Work calendar.** Choose the US federal holiday preset and adjust individual dates as paid leave or working days. On paid holidays, recorded work counts first and paid leave fills only the remainder up to standard daily hours. For an 8-hour standard day, 6.9 recorded hours add 1.1 paid-leave hours; 12 recorded hours add none. Missing records can overstate the estimated credit. Holidays do not stop VPN tracking.
 - **Charts.** Explore daily work hours, hourly-rate trends and a heatmap focused on recent months. Light, dark and system themes are available.
-- **Display privacy controls.** Hide salary, rates, amounts and percentages independently from work hours and specific times. Dates, trends and calendar colors remain visible. These controls affect the current browser's display, not the stored data or exports.
+- **Display privacy controls.** Hide salary, rates, amounts and percentages independently from work hours and specific times. Dates, trends and calendar colors remain visible. Authorized local browsers, the Mac app and floating pet share both switches, including when revealing values. Both are hidden again after the service restarts or the connection is lost. Stored data and exports are unchanged.
 - **Local backups.** Export a SQLite snapshot for backup and restore, readable JSON, or daily summary CSV.
 - **Screen-sleep reminders.** If all online displays appear asleep while VPN time is still being counted, the app can mark a long interval for review. The default threshold is four hours. It only reminds you; it does not automatically deduct time.
 
@@ -86,7 +87,7 @@ Local does not mean invisible to everyone: other processes under the same accoun
 - **A screen-sleep reminder does not decide that you were resting.** It relies on sampled display states; brief wake-ups between samples can be missed. Multi-display, mirrored-display and closed-lid cases have not yet been verified on physical hardware. The app cannot reconstruct display state before monitoring starts and does not alert for unconfirmed periods.
 - **Nightly automatic pause is optional.** Configure a start and end time to exclude automatic VPN work in that interval; automatic counting resumes afterwards. Manual records can still be counted. Changing this rule recalculates history.
 - **Manual pause stays on until you resume.** VPN status may still be checked, but automatically observed time is not counted while paused. The pause survives a restart, and nightly rules still apply.
-- **Missing data can inflate the rate.** The app allocates a full daily salary to recorded theoretical workdays and divides the period's total income by its total work hours. Non-working days add hours without adding fixed income.
+- **Missing data can inflate the rate.** The app allocates a fixed daily salary to elapsed theoretical workdays and temporarily assumes unknown work hours are zero. The original unknown records remain available. Non-working days add hours without adding fixed income.
 - **This is a personal observation tool**, not an attendance system or a way to monitor, rank or evaluate other people.
 
 ## Development and testing

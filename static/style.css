@@ -46,19 +46,31 @@
 .period-comparison-prior{margin:7px 0 0;font-size:12px;color:var(--ink)}
 .period-comparison-detail{margin:4px 0 0;font-size:10px;color:var(--text-secondary);line-height:1.6}
 .work-donkey{width:158px;height:82px;flex:none;overflow:visible}
-.donkey-face-work,.donkey-face-rest,.donkey-work-props,.donkey-rest-props{display:none}
-.work-donkey[data-mood="work"] .donkey-face-neutral,.work-donkey[data-mood="rest"] .donkey-face-neutral{display:none}
-.work-donkey[data-mood="work"] .donkey-face-work,.work-donkey[data-mood="work"] .donkey-work-props,.work-donkey[data-mood="rest"] .donkey-face-rest,.work-donkey[data-mood="rest"] .donkey-rest-props{display:inline}
+.donkey-face-work,.donkey-face-rest,.donkey-face-sleep,.donkey-work-props,.donkey-work-worry,.donkey-rest-props,.donkey-rest-coffee,.donkey-rest-phone,.donkey-sleep-props{display:none}
+.work-donkey[data-mood="work"] .donkey-face-neutral,.work-donkey[data-mood="rest"] .donkey-face-neutral,.work-donkey[data-mood="sleep"] .donkey-face-neutral,.work-donkey[data-mood="sleep"] .donkey-table{display:none}
+.work-donkey[data-mood="work"] .donkey-face-work,.work-donkey[data-mood="work"] .donkey-work-props,.work-donkey[data-mood="work"] .donkey-work-worry,.work-donkey[data-mood="rest"] .donkey-face-rest,.work-donkey[data-mood="rest"] .donkey-rest-props,.work-donkey[data-mood="rest"] .donkey-rest-coffee,.work-donkey[data-mood="rest"] .donkey-rest-phone,.work-donkey[data-mood="sleep"] .donkey-face-sleep,.work-donkey[data-mood="sleep"] .donkey-sleep-props{display:inline}
 .work-donkey .donkey-bob,.work-donkey .donkey-hoof,.work-donkey .donkey-steam{transform-box:fill-box;transform-origin:center}
 .work-donkey[data-active="true"] .donkey-bob{animation:donkey-bob 1.4s ease-in-out infinite}
 .work-donkey[data-active="true"] .donkey-hoof{animation:donkey-type .55s ease-in-out infinite alternate}
 .work-donkey[data-active="true"] .donkey-steam{animation:donkey-steam 2s ease-in-out infinite}
+.work-donkey[data-mood="work"] g.donkey-face-work{animation:donkey-glance 18s ease-in-out infinite}
+.work-donkey[data-mood="work"] .donkey-work-worry{animation:donkey-worry 18s ease-in-out infinite}
+.work-donkey[data-mood="rest"] .donkey-rest-props{animation:donkey-rest-flower 18s ease-in-out infinite}
+.work-donkey[data-mood="rest"] .donkey-rest-coffee{animation:donkey-rest-coffee 18s ease-in-out infinite}
+.work-donkey[data-mood="rest"] .donkey-rest-phone{animation:donkey-rest-phone 18s ease-in-out infinite}
 .work-donkey[data-mood="rest"] .donkey-sparkle{transform-box:fill-box;transform-origin:center;animation:donkey-sparkle 2.4s ease-in-out infinite}
+.work-donkey[data-mood="sleep"] .donkey-bob{animation:donkey-breathe 3s ease-in-out infinite}
 @keyframes donkey-bob{0%,100%{transform:translateY(0) rotate(-1deg)}50%{transform:translateY(-2px) rotate(1deg)}}
 @keyframes donkey-type{from{transform:translateY(0) rotate(-5deg)}to{transform:translateY(3px) rotate(8deg)}}
 @keyframes donkey-steam{0%,100%{opacity:.25;transform:translateY(2px)}50%{opacity:.8;transform:translateY(-2px)}}
 @keyframes donkey-sparkle{0%,100%{opacity:.8;transform:scale(.94)}50%{opacity:1;transform:scale(1.07)}}
-@media(prefers-reduced-motion:reduce){.work-donkey *{animation:none!important}}
+@keyframes donkey-glance{0%,48%,73%,100%{transform:translateX(0)}51%,55%{transform:translateX(-2px)}60%,64%{transform:translateX(2px)}}
+@keyframes donkey-worry{0%,80%,96%,100%{opacity:0}84%,92%{opacity:1}}
+@keyframes donkey-rest-flower{0%,30%,100%{opacity:1}34%,96%{opacity:0}}
+@keyframes donkey-rest-coffee{0%,30%,68%,100%{opacity:0}34%,63%{opacity:1}}
+@keyframes donkey-rest-phone{0%,63%,100%{opacity:0}68%,96%{opacity:1}}
+@keyframes donkey-breathe{0%,100%{transform:translateY(0)}50%{transform:translateY(-1.5px)}}
+@media(prefers-reduced-motion:reduce){.work-donkey *{animation:none!important}.work-donkey .donkey-work-worry,.work-donkey .donkey-rest-coffee,.work-donkey .donkey-rest-phone{display:none!important}}
 .tracking-control-kicker{display:block;margin-bottom:6px;color:var(--eyebrow);font-size:10px;font-weight:650;letter-spacing:.08em}
 .tracking-control-copy strong{display:block;color:var(--ink);font-size:17px;font-weight:650;line-height:1.4}
 .tracking-control-copy p{margin:5px 0 0;color:var(--text-secondary);font-size:12px;line-height:1.6}
@@ -142,10 +154,14 @@
 .trend-pay{color:var(--success)}
 .trend-axis-title.trend-work,.trend-axis-title.trend-pay{fill:currentColor}
 .trend-line{stroke:currentColor;stroke-width:2;fill:none;stroke-linecap:round;stroke-linejoin:round}
-.trend-point{fill:var(--paper);stroke:currentColor;stroke-width:1.7}
+.trend-point{fill:currentColor;stroke:currentColor;stroke-width:1.7}
+.trend-estimated-line{stroke-dasharray:5 4}
+.trend-estimated-point{fill:var(--paper);stroke-dasharray:1.5 2}
+.trend-partial-marker{fill:none;stroke:currentColor;stroke-width:1.2;stroke-dasharray:2 2;pointer-events:none}
 .trend-no-values{fill:var(--text-soft);font-size:11px}
 .trend-guide{stroke:var(--text-faint);stroke-width:1;stroke-dasharray:3 5;pointer-events:none}
 .trend-selected-point{fill:currentColor;stroke:var(--paper);stroke-width:2;pointer-events:none}
+.trend-selected-estimated{fill:var(--paper);stroke:currentColor;stroke-width:2;stroke-dasharray:1.5 2}
 .trend-empty{margin:10px 0 0;color:var(--text-soft);font-size:11px;line-height:1.7}
 .trend-date-control{margin-top:15px;display:flex;align-items:center;gap:20px;min-width:0}
 .trend-date-control label{font-size:11px;color:var(--text-secondary);white-space:nowrap}

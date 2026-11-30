@@ -25,7 +25,7 @@ class ActiveTrackingTests(unittest.TestCase):
     def detail(self, now):
         with patch('app.time.time', return_value=now):
             return self.app.history_day(DAY)
-    def test_connected_run_moves_cutoff_before_start_and_keeps_pending(self):
+    def test_connected_run_uses_published_cutoff_and_keeps_pending(self):
         self.observe(at(8,0), 'disconnected')
         self.observe(at(8,0,15), 'disconnected')
         self.app.store.sync(at(8,0,15))
@@ -35,7 +35,7 @@ class ActiveTrackingTests(unittest.TestCase):
         self.app.store.sync(at(8,1))
         self.observe(at(8,1,15), 'connected')  # not yet published
         result = self.detail(at(8,1,20))
-        self.assertEqual(result['edit_cutoff'], at(8))
+        self.assertEqual(result['edit_cutoff'], at(8,1))
         self.assertEqual(result['active_tracking']['start'], datetime.fromtimestamp(at(8,0,30), ZONE).isoformat())
         self.assertEqual(result['active_tracking']['last_confirmed'], datetime.fromtimestamp(at(8,1,15), ZONE).isoformat())
         self.assertFalse(result['active_tracking']['save_blocked'])

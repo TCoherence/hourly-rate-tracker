@@ -1,5 +1,6 @@
 /* Dashboard strings. Only known application text is translated. */
 if (window.hourlyI18n) window.hourlyI18n.register({
+  "显示或隐藏会同步到所有已连接界面。": "Showing or hiding applies to all connected views.",
   "当前浏览器有效期至 ": "This browser is authorized until ",
   "。延长从现在起至少保留 14 天；不会影响后台计时。": ". Extending keeps access for at least 14 days from now and does not affect tracking.",
   "此浏览器尚未记住或授权已过期；请通过本机启动入口重新打开。不会影响后台计时。": "This browser is not authorized or its authorization expired. Reopen using the local launcher. Tracking is unaffected.",
@@ -179,6 +180,10 @@ if (window.hourlyI18n) window.hourlyI18n.register({
   "系统睡眠 · 已暂停计时": "System sleep · tracking paused",
   "系统睡眠 · 无法估算工时": "System sleep · work time unknown",
   "手动修正 · 已计入": "Manual correction · counted",
+  "未知时段 · 确认为工作": "Unknown interval · confirmed as work",
+  "未知时段 · 确认为非工作": "Unknown interval · confirmed as non-work",
+  "已有未知时段确认，暂不能修改时区，以免改变已确认的历史。其他设置仍可保存。": "The time zone cannot be changed while unknown-time confirmations exist; this protects your confirmed history. Other settings can still be saved.",
+  "已有未知时段确认，请先逐条撤销这些确认，再修改时区。": "Undo the individual unknown-time confirmations before changing the time zone.",
   "手动修正 · 未计入": "Manual correction · not counted",
   "未知时段": "Unknown interval",
   "采集状态暂不可用。": "Tracking status is unavailable.",

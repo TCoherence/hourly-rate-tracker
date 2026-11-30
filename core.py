@@ -120,6 +120,7 @@ def _configuration(settings: dict) -> dict:
         "salary": salary,
         "theoretical_daily_hours": theoretical_hours,
         "pause_on_sleep": pause_on_sleep,
+        "manual_pauses": settings.get("manual_pauses", []),
         "night_pause_enabled": night_pause_enabled,
         "night_pause_start": night_pause_start,
         "night_pause_end": night_pause_end,
@@ -167,10 +168,10 @@ def _annual_workdays(year: int, config: dict) -> int:
                for day in _dates(date(year, 1, 1), date(year + 1, 1, 1)))
 
 
-def _daily_income(day: date, observed: float, config: dict, annual_days: dict):
-    """Credit recorded workdays and paid holidays once, without inventing work."""
+def _daily_income(day: date, config: dict, annual_days: dict):
+    """Allocate salary to every paid day, irrespective of observation coverage."""
     kind = day_kind(day, config["calendar"])
-    if kind == "off" or (kind == "workday" and observed <= 0):
+    if kind == "off":
         return 0.0
     salary = _salary_on(day, config)
     if salary is None:
@@ -200,10 +201,8 @@ def _remaining_day_fraction(day: date, start: float, config: dict) -> float:
 
 
 def _period_financial_days(known, first, last, config):
-    """Include paid holidays even when no sample or manual entry exists."""
-    days = set(known)
-    days.update(day for day in _dates(first, last) if _paid_leave_seconds(day, config))
-    return sorted(days)
+    """Include all elapsed calendar days, including those without observations."""
+    return list(_dates(first, last))
 
 
 def _rate_floor_applied(income, work_seconds):
@@ -278,11 +277,12 @@ def _period_comparison(period, now, config, segments, manual, current_rate):
     known = _known_by_day(segments, start, end, config)
     previous_manual = _manual_in_window(manual, start, end, config)
     _apply_estimates(known, previous_manual)
+    unknown = _unknown_by_day(segments, start, end, config)
     work = sum(entry["work"] for entry in known.values())
     recorded = sum(_recorded(entry) for entry in known.values())
     annual_days = {}
     financial_days = _period_financial_days(known, first, last, config)
-    incomes = [_daily_income(day, _recorded(known[day]) if day in known else False, config, annual_days)
+    incomes = [_daily_income(day, config, annual_days)
                for day in financial_days]
     income = None if any(value is None for value in incomes) else sum(incomes)
     paid_leave = sum(_credited_paid_leave(day, config, known.get(day, {}).get("work", 0.0))
@@ -299,6 +299,8 @@ def _period_comparison(period, now, config, segments, manual, current_rate):
             "actual_rate": previous_rate, "rate_status": status,
             "rate_floor_applied": period == "today" and not paid_leave and _rate_floor_applied(income, denominator),
             "delta_percent": percent, "recorded_days": recorded,
+            "unknown_hours": sum(seconds for day, seconds in unknown.items()
+                                 if previous_manual.get(day, {}).get("kind") != "daily_total") / 3600,
             "paid_leave_hours": paid_leave / 3600,
             "rate_denominator_hours": denominator / 3600,
             "period_days": (last - first).days}
@@ -395,6 +397,56 @@ def _known_by_day(segments: list, start: float, end: float, config: dict) -> dic
     return days
 
 
+def _unknown_by_day(segments: list, start: float, end: float, config: dict) -> dict:
+    """Count elapsed uncertain time while excluding explicit pause intervals.
+
+    Missing segments are unknown. Paused time is intentionally not counted as
+    work, even though its VPN state can remain unknown. Split at local midnight
+    so daylight-saving and selected-period boundaries are respected.
+    """
+    if end <= start:
+        return {}
+    zone = config["zone"]
+    unknown = {}
+    pauses = [(max(start, entry["start"]), min(end, entry["end"] if entry["end"] is not None else end))
+              for entry in config["manual_pauses"] if entry["start"] < end
+              and (entry["end"] is None or entry["end"] > start)]
+    boundaries = set(_night_boundaries(start, end, config) if config["night_pause_enabled"] else ())
+    boundaries.update(point for begin, finish in pauses for point in (begin, finish) if start < point < end)
+    boundaries = sorted(boundaries)
+
+    def add(begin, finish):
+        points = [begin, *boundaries[bisect_right(boundaries, begin):bisect_left(boundaries, finish)], finish]
+        for left, right in zip(points, points[1:]):
+            middle = (left + right) / 2
+            if ((config["night_pause_enabled"] and _night_paused_at(middle, config))
+                    or any(a <= middle < b for a, b in pauses)):
+                continue
+            while left < right:
+                day = datetime.fromtimestamp(left, zone).date()
+                until = min(right, _midnight(day + timedelta(days=1), zone))
+                unknown[day] = unknown.get(day, 0.0) + until - left
+                left = until
+
+    cursor = start
+    for segment in segments:
+        begin, finish, state = segment[:3]
+        if finish <= start:
+            continue
+        if begin >= end:
+            break
+        begin, finish = max(begin, start), min(finish, end)
+        if begin > cursor:
+            add(cursor, begin)
+        source = segment[3] if len(segment) > 3 else "vpn"
+        if state == "unknown" and source not in {"manual_paused", "night_paused", "sleep_paused"}:
+            add(max(begin, cursor), finish)
+        cursor = max(cursor, finish)
+    if cursor < end:
+        add(cursor, end)
+    return unknown
+
+
 def _merge_intervals(intervals):
     result = []
     for begin, finish in sorted(intervals):
@@ -404,6 +456,35 @@ def _merge_intervals(intervals):
             result[-1] = (result[-1][0], max(result[-1][1], finish))
         else:
             result.append((begin, finish))
+    return result
+
+
+def _paused_by_day(segments: list, start: float, end: float, config: dict) -> dict:
+    """Elapsed seconds explicitly covered by one or more pause rules.
+
+    Automatic tracking may be paused even while VPN evidence is unavailable.
+    This coverage is independent of VPN observations and never counts work.
+    """
+    if end <= start:
+        return {}
+    intervals = [(max(start, item["start"]), min(end, item["end"] if item["end"] is not None else end))
+                 for item in config["manual_pauses"]
+                 if item["start"] < end and (item["end"] is None or item["end"] > start)]
+    intervals.extend((max(start, part[0]), min(end, part[1])) for part in segments
+                     if len(part) > 3 and part[3] == "sleep_paused"
+                     and part[0] < end and part[1] > start)
+    if config["night_pause_enabled"]:
+        points = [start, *_night_boundaries(start, end, config), end]
+        intervals.extend((a, b) for a, b in zip(points, points[1:])
+                         if _night_paused_at((a + b) / 2, config))
+    result = {}
+    zone = config["zone"]
+    for begin, finish in _merge_intervals(intervals):
+        while begin < finish:
+            day = datetime.fromtimestamp(begin, zone).date()
+            until = min(finish, _midnight(day + timedelta(days=1), zone))
+            result[day] = result.get(day, 0.0) + until - begin
+            begin = until
     return result
 
 
@@ -634,6 +715,30 @@ def _manual_records(entries, now, config):
                     entry["_tail_intervals"] = _merge_intervals(tails)
         else:
             raise ValueError("不支持的手动记录类型")
+        corrections = original.get("unknown_corrections", [])
+        if not isinstance(corrections, list) or len(corrections) > 200 or (corrections and kind == "daily_total"):
+            raise ValueError("未知时段修正无效")
+        if corrections:
+            resolved = []
+            for item in corrections:
+                if (not isinstance(item, dict) or set(item) != {"id", "start", "end", "state"}
+                        or not isinstance(item["id"], str) or len(item["id"]) != 32
+                        or any(c not in "0123456789abcdef" for c in item["id"])
+                        or item["state"] not in ("work", "nonwork")):
+                    raise ValueError("未知时段修正无效")
+                begin = datetime.combine(day, _clock(item["start"]), zone).timestamp()
+                finish = (_midnight(day + timedelta(days=1), zone) if item["end"] == "24:00"
+                          else datetime.combine(day, _clock(item["end"]), zone).timestamp())
+                if finish <= begin:
+                    raise ValueError("未知时段修正无效")
+                resolved.append((begin, finish, item["state"]))
+            if len({item["id"] for item in corrections}) != len(corrections):
+                raise ValueError("未知时段修正无效")
+            ordered = sorted(resolved)
+            if any(a[1] > b[0] for a, b in zip(ordered, ordered[1:])):
+                raise ValueError("未知时段修正不能重叠")
+            entry["unknown_corrections"] = [dict(item) for item in corrections]
+            entry["_unknown_corrections"] = ordered
         result[day] = entry
     return result
 
@@ -710,6 +815,39 @@ def _overlay_manual(segments, manual):
     return result
 
 
+def _overlay_unknown_corrections(segments, manual):
+    """Overlay explicitly resolved ranges without rewriting observations.
+
+    These user decisions are independent of whole-day edits and remain in
+    force until individually undone, including after later manual edits.
+    """
+    corrections = sorted((a, b, state) for entry in manual.values()
+                         for a, b, state in entry.get("_unknown_corrections", []))
+    if not corrections:
+        return segments
+    points = sorted({p for a, b, *_ in segments for p in (a, b)} |
+                    {p for a, b, _ in corrections for p in (a, b)})
+    result, raw_index, correction_index = [], 0, 0
+    for a, b in zip(points, points[1:]):
+        while raw_index < len(segments) and segments[raw_index][1] <= a:
+            raw_index += 1
+        while correction_index < len(corrections) and corrections[correction_index][1] <= a:
+            correction_index += 1
+        if correction_index < len(corrections) and corrections[correction_index][0] <= a < corrections[correction_index][1]:
+            state = "connected" if corrections[correction_index][2] == "work" else "disconnected"
+            source = "unknown_correction"
+        elif raw_index < len(segments) and segments[raw_index][0] <= a:
+            state = segments[raw_index][2]
+            source = segments[raw_index][3] if len(segments[raw_index]) > 3 else "vpn"
+        else:
+            state, source = "unknown", "vpn"
+        if result and result[-1][1] == a and result[-1][2:] == (state, source):
+            result[-1] = (result[-1][0], b, state, source)
+        else:
+            result.append((a, b, state, source))
+    return result
+
+
 def _manual_in_window(manual, start, end, config):
     active = {}
     for day, entry in manual.items():
@@ -722,6 +860,8 @@ def _manual_in_window(manual, start, end, config):
         else:
             applies = any(_overlap(begin, finish, start, end) > 0
                           for begin, finish in entry["_intervals"])
+        if not applies:
+            applies = any(_overlap(a, b, start, end) > 0 for a, b, _ in entry.get("_unknown_corrections", []))
         if applies:
             active[day] = entry
     return active
@@ -747,7 +887,7 @@ def _percentage(part: float, whole: float) -> float | None:
 
 
 def _day_summary(day, entry, manual_entry, vpn_entry, begin, end, config, annual_days,
-                 *, future=False, partial_day=False, prorate_start=False):
+                 *, unknown_seconds=0.0, paused_seconds=0.0, future=False, partial_day=False, prorate_start=False):
     """Share one daily representation between the heatmap and period chart."""
     elapsed = max(0.0, end - begin)
     slot = _schedule(day, config)
@@ -765,17 +905,30 @@ def _day_summary(day, entry, manual_entry, vpn_entry, begin, end, config, annual
     kind = day_kind(day, config["calendar"])
     fraction = _remaining_day_fraction(day, begin, config) if prorate_start else 1.0
     paid_leave = 0.0 if future else _credited_paid_leave(day, config, entry["work"], fraction)
-    income = 0.0 if future else _daily_income(day, _recorded(entry), config, annual_days)
+    income = 0.0 if future else _daily_income(day, config, annual_days)
     if kind == "paid_holiday" and income is not None:
         income *= fraction
     denominator = entry["work"] + paid_leave
     rate_status, actual_rate = _actual_rate(income, denominator, minimum_hour=kind != "paid_holiday")
     if not _recorded(entry) and not paid_leave:
         rate_status = "no_records"
+    effective_unknown = (0.0 if future or (manual_entry and manual_entry["kind"] == "daily_total")
+                         else unknown_seconds)
+    if future:
+        work_time_status = "future"
+    elif (elapsed > 0 and paused_seconds >= elapsed - 1e-6
+          and entry["work"] <= 1e-6 and effective_unknown <= 1e-6):
+        work_time_status = "paused"
+    elif effective_unknown > 1e-6 or (not _recorded(entry) and not manual_entry):
+        work_time_status = "unknown"
+    else:
+        work_time_status = "known"
     return {
         "date": day.isoformat(),
         "day_kind": kind,
         "work_hours": entry["work"] / 3600,
+        "unknown_hours": effective_unknown / 3600,
+        "work_time_status": work_time_status,
         "paid_leave_hours": paid_leave / 3600,
         "rate_denominator_hours": denominator / 3600,
         "observed_hours": entry["observed"] / 3600,
@@ -795,16 +948,16 @@ def _day_summary(day, entry, manual_entry, vpn_entry, begin, end, config, annual
     }
 
 
-def _timeline(segments: list, start: float, end: float, zone: ZoneInfo, limit=500) -> list:
+def _timeline(segments: list, start: float, end: float, zone: ZoneInfo, limit=500, pause_config=None) -> list:
     clipped = []
 
-    def append(begin, finish, state, source="vpn"):
+    def append(begin, finish, state, source="vpn", pause_rule=None):
         if finish <= begin:
             return
-        if clipped and clipped[-1][2:] == (state, source) and clipped[-1][1] == begin:
-            clipped[-1] = (clipped[-1][0], finish, state, source)
+        if clipped and clipped[-1][2:] == (state, source, pause_rule) and clipped[-1][1] == begin:
+            clipped[-1] = (clipped[-1][0], finish, state, source, pause_rule)
         else:
-            clipped.append((begin, finish, state, source))
+            clipped.append((begin, finish, state, source, pause_rule))
 
     cursor = start
     for segment in segments:
@@ -819,14 +972,42 @@ def _timeline(segments: list, start: float, end: float, zone: ZoneInfo, limit=50
         append(begin, finish, state, source)
         cursor = finish
     append(cursor, end, "unknown")
+    if pause_config and clipped:
+        # Raw sampling gaps are filled only at display time. Apply explicit
+        # pause rules to those unknown portions without inventing a VPN
+        # observation or overwriting manual work/unknown corrections.
+        pauses = [(item["start"], end if item["end"] is None else item["end"])
+                  for item in pause_config["manual_pauses"] if item["start"] < end
+                  and (item["end"] is None or item["end"] > start)]
+        boundaries = set(_night_boundaries(start, end, pause_config)
+                         if pause_config["night_pause_enabled"] else ())
+        boundaries.update(point for a, b in pauses for point in (a, b) if start < point < end)
+        boundaries = sorted(boundaries)
+        original, clipped = clipped, []
+        for begin, finish, state, source, pause_rule in original:
+            if state != "unknown" or source not in ("vpn", "sleep_unknown"):
+                append(begin, finish, state, source, pause_rule)
+                continue
+            points = [begin, *boundaries[bisect_right(boundaries, begin):bisect_left(boundaries, finish)], finish]
+            for a, b in zip(points, points[1:]):
+                middle = (a + b) / 2
+                if any(x <= middle < y for x, y in pauses):
+                    append(a, b, state, "manual_paused")
+                elif pause_config["night_pause_enabled"] and _night_paused_at(middle, pause_config):
+                    # Preserve the underlying unknown source so a user can
+                    # still explicitly confirm work during a nightly pause.
+                    append(a, b, state, source, "night")
+                else:
+                    append(a, b, state, source)
     return [
         {
             "start": datetime.fromtimestamp(begin, zone).isoformat(),
             "end": datetime.fromtimestamp(finish, zone).isoformat(),
             "state": state,
             "source": source,
+            **({"pause_rule": pause_rule} if pause_rule else {}),
         }
-        for begin, finish, state, source in (clipped[-limit:] if limit else clipped)
+        for begin, finish, state, source, pause_rule in (clipped[-limit:] if limit else clipped)
     ]
 
 
@@ -839,9 +1020,28 @@ def history_day(samples, settings, day, now, manual_entries=None, sleep_interval
     manual = _manual_records(manual_entries, now, config)
     entry = manual.get(day)
     slept = _overlay_sleep(raw, sleep_intervals, now, config["pause_on_sleep"])
-    effective = _overlay_manual(_overlay_manual_pauses(_overlay_night(slept, config), settings.get("manual_pauses", []), now), manual)
-    details = _timeline(effective, start, finish, zone, limit=None)
+    baseline = _overlay_manual_pauses(_overlay_night(slept, config), settings.get("manual_pauses", []), now)
+    effective = _overlay_unknown_corrections(_overlay_manual(baseline, manual), manual)
+    details = _timeline(effective, start, finish, zone, limit=None, pause_config=config)
     raw_details = _timeline(raw, start, finish, zone, limit=None)
+    # A whole-day correction can cover uncertain VPN or sleep states. Report
+    # those areas read-only; rule-based pauses are deliberately excluded.
+    baseline_details = _timeline(baseline, start, finish, zone, limit=None, pause_config=config)
+    missing = [(datetime.fromisoformat(p["start"]).timestamp(), datetime.fromisoformat(p["end"]).timestamp())
+               for p in baseline_details if p["state"] == "unknown"
+               and p["source"] in ("vpn", "sleep_unknown") and p.get("pause_rule") != "night"]
+    covered = [(datetime.fromisoformat(p["start"]).timestamp(), datetime.fromisoformat(p["end"]).timestamp())
+               for p in details if p["source"] == "manual_override"]
+    unknown_overridden, i, j = [], 0, 0
+    while i < len(missing) and j < len(covered):
+        a, b = max(missing[i][0], covered[j][0]), min(missing[i][1], covered[j][1])
+        if a < b:
+            unknown_overridden.append({"start": datetime.fromtimestamp(a, zone).isoformat(),
+                                       "end": datetime.fromtimestamp(b, zone).isoformat()})
+        if missing[i][1] <= covered[j][1]:
+            i += 1
+        else:
+            j += 1
     edit_cutoff = None
     if day == datetime.fromtimestamp(now, zone).date():
         published = [float(s['ts']) for s in samples if isinstance(s, dict) and type(s.get('ts')) in (int, float)
@@ -850,7 +1050,7 @@ def history_day(samples, settings, day, now, manual_entries=None, sleep_interval
         edit_cutoff = int(min(now, latest) // 60) * 60
         if edit_limit is not None:
             edit_cutoff = min(edit_cutoff, edit_limit)
-    editable_details = _timeline(effective, start, min(finish, edit_cutoff), zone, limit=None) if edit_cutoff is not None else details
+    editable_details = _timeline(effective, start, min(finish, edit_cutoff), zone, limit=None, pause_config=config) if edit_cutoff is not None else details
     editable, reason = [], None
     offset_changes = datetime.fromtimestamp(start, zone).utcoffset() != datetime.fromtimestamp(_midnight(day + timedelta(days=1), zone), zone).utcoffset()
     # Calculation merges contiguous work, but the editor needs the explicitly
@@ -909,6 +1109,7 @@ def history_day(samples, settings, day, now, manual_entries=None, sleep_interval
             local_a, local_b = datetime.fromtimestamp(a, zone), datetime.fromtimestamp(b, zone)
             protected_tail_intervals.append({"start": local_a.strftime("%H:%M"), "end": local_b.strftime("%H:%M")})
     return {"date": day.isoformat(), "timezone": str(zone), "segments": details, "raw_segments": raw_details,
+            "unknown_overridden": unknown_overridden,
             "manual_entry": {k: v for k, v in entry.items() if not k.startswith('_')} if entry else None,
             "editable_intervals": editable, "editable_reason": reason, "edit_cutoff": edit_cutoff,
             "protected_tail_intervals": protected_tail_intervals,
@@ -926,8 +1127,10 @@ def calendar_month(samples, settings, first, now=None, manual_entries=None, slee
     raw = _segments(samples, now)
     manual = _manual_records(manual_entries, now, config)
     slept = _overlay_sleep(raw, sleep_intervals, now, config["pause_on_sleep"])
-    segments = _overlay_manual(_overlay_manual_pauses(_overlay_night(slept, config), settings.get("manual_pauses", []), now), manual)
+    segments = _overlay_unknown_corrections(_overlay_manual(_overlay_manual_pauses(_overlay_night(slept, config), settings.get("manual_pauses", []), now), manual), manual)
     known = _known_by_day(segments, start, now, config)
+    unknown = _unknown_by_day(segments, start, now, config)
+    paused = _paused_by_day(segments, start, now, config)
     vpn = _known_by_day(raw, start, now, config)
     active = _manual_in_window(manual, start, now, config)
     _apply_estimates(known, active)
@@ -935,17 +1138,19 @@ def calendar_month(samples, settings, first, now=None, manual_entries=None, slee
     empty = {"work": 0.0, "observed": 0.0, "scheduled_observed": 0.0}
     return [_day_summary(day, known.get(day, empty), active.get(day), vpn.get(day, {}),
                          _midnight(day, zone), min(_midnight(day + timedelta(days=1), zone), now),
-                         config, annual_days, future=day > local_today)
+                         config, annual_days, unknown_seconds=unknown.get(day, 0.0),
+                         paused_seconds=paused.get(day, 0.0), future=day > local_today)
             for day in _dates(first, last)]
 
 
 def summarize(samples, settings, period="week", now=None, manual_entries=None, sleep_intervals=None) -> dict:
     """Return period metrics/days, yearly/recent heatmaps, and a recent timeline.
 
-    Each recorded workday and each paid holiday earns one fixed daily salary.
+    Each elapsed workday and each paid holiday receives fixed daily salary.
     A paid holiday credits only the unworked portion of its standard daily
     hours; observed VPN and manual work remain separate and are never invented.
-    Entirely unknown workdays earn nothing; non-workdays only add VPN work hours.
+    Unknown work time contributes no hours but remains marked as uncertain;
+    non-workdays only add VPN work hours.
     Salary changes take effect on local calendar dates. Theoretical daily hours
     define only the hourly-rate baseline and never filter observed work or pay.
     Manual totals override a past date's work without inventing time intervals;
@@ -966,13 +1171,15 @@ def summarize(samples, settings, period="week", now=None, manual_entries=None, s
     raw_segments = _segments(samples, now)
     manual = _manual_records(manual_entries, now, config)
     sleep_segments = _overlay_sleep(raw_segments, sleep_intervals, now, config["pause_on_sleep"])
-    segments = _overlay_manual(_overlay_manual_pauses(_overlay_night(sleep_segments, config), settings.get("manual_pauses", []), now), manual)
+    segments = _overlay_unknown_corrections(_overlay_manual(_overlay_manual_pauses(_overlay_night(sleep_segments, config), settings.get("manual_pauses", []), now), manual), manual)
     annual_days = {year: _annual_workdays(year, config)}
     salary = _salary_on(local_now.date(), config)
     theoretical_rate = (salary / (annual_days[year] * config["theoretical_daily_hours"])
                         if salary is not None else None)
 
     known = _known_by_day(segments, start, now, config)
+    unknown = _unknown_by_day(segments, start, now, config)
+    paused = _paused_by_day(segments, start, now, config)
     active_manual = _manual_in_window(manual, start, now, config)
     _apply_estimates(known, active_manual)
     work = sum(day["work"] for day in known.values())
@@ -985,7 +1192,7 @@ def summarize(samples, settings, period="week", now=None, manual_entries=None, s
     daily_incomes = []
     paid_leave = 0.0
     for day in financial_days:
-        value = _daily_income(day, _recorded(known[day]) if day in known else False, config, annual_days)
+        value = _daily_income(day, config, annual_days)
         standard_leave = _paid_leave_seconds(day, config)
         fraction = 1.0
         if standard_leave and period == "rolling_year":
@@ -1022,12 +1229,16 @@ def summarize(samples, settings, period="week", now=None, manual_entries=None, s
         partial_day = begin > midnight or end < next_midnight
         daily = _day_summary(day, known.get(day, empty_day), active_manual.get(day),
                              period_vpn.get(day, {}), begin, end, config, annual_days,
+                             unknown_seconds=unknown.get(day, 0.0),
+                             paused_seconds=paused.get(day, 0.0),
                              partial_day=partial_day, prorate_start=period == "rolling_year")
         daily["partial_day"] = partial_day
         period_days.append(daily)
 
     year_start = _midnight(date(year, 1, 1), zone)
     year_known = _known_by_day(segments, year_start, now, config)
+    year_unknown = _unknown_by_day(segments, year_start, now, config)
+    year_paused = _paused_by_day(segments, year_start, now, config)
     year_vpn = _known_by_day(raw_segments, year_start, now, config)
     year_manual = _manual_in_window(manual, year_start, now, config)
     _apply_estimates(year_known, year_manual)
@@ -1037,7 +1248,8 @@ def summarize(samples, settings, period="week", now=None, manual_entries=None, s
         end = min(_midnight(day + timedelta(days=1), zone), now)
         heatmap.append(_day_summary(day, year_known.get(day, empty_day), year_manual.get(day),
                                    year_vpn.get(day, {}), begin, end, config, annual_days,
-                                   future=day > local_now.date()))
+                                   unknown_seconds=year_unknown.get(day, 0.0),
+                                   paused_seconds=year_paused.get(day, 0.0), future=day > local_now.date()))
 
     # The focused heatmap is independent of the selected statistics period and
     # crosses New Year. Build from observations, not a slice of this year's map.
@@ -1045,6 +1257,8 @@ def summarize(samples, settings, period="week", now=None, manual_entries=None, s
     recent_last = _shift_months(local_now.date(), 3)
     recent_start = _midnight(recent_first, zone)
     recent_known = _known_by_day(segments, recent_start, now, config)
+    recent_unknown = _unknown_by_day(segments, recent_start, now, config)
+    recent_paused = _paused_by_day(segments, recent_start, now, config)
     recent_vpn = _known_by_day(raw_segments, recent_start, now, config)
     recent_manual = _manual_in_window(manual, recent_start, now, config)
     _apply_estimates(recent_known, recent_manual)
@@ -1054,7 +1268,8 @@ def summarize(samples, settings, period="week", now=None, manual_entries=None, s
         end = min(_midnight(day + timedelta(days=1), zone), now)
         heatmap_recent.append(_day_summary(day, recent_known.get(day, empty_day), recent_manual.get(day),
                                           recent_vpn.get(day, {}), begin, end, config, annual_days,
-                                          future=day > local_now.date()))
+                                          unknown_seconds=recent_unknown.get(day, 0.0),
+                                          paused_seconds=recent_paused.get(day, 0.0), future=day > local_now.date()))
 
     return {
         "period": period,
@@ -1077,6 +1292,7 @@ def summarize(samples, settings, period="week", now=None, manual_entries=None, s
         "manual_entries": [{key: value for key, value in entry.items() if not key.startswith("_")}
                            for _, entry in sorted(active_manual.items())],
         "work_hours": work / 3600,
+        "unknown_hours": sum(day["unknown_hours"] for day in period_days),
         "paid_leave_hours": paid_leave / 3600,
         "rate_denominator_hours": rate_denominator / 3600,
         "observed_hours": observed / 3600,
@@ -1089,5 +1305,5 @@ def summarize(samples, settings, period="week", now=None, manual_entries=None, s
         "heatmap_recent_days": heatmap_recent,
         "heatmap_window": {"start": recent_first.isoformat(), "end": recent_last.isoformat()},
         "period_days": period_days,
-        "timeline": _timeline(segments, start, now, zone),
+        "timeline": _timeline(segments, start, now, zone, pause_config=config),
     }

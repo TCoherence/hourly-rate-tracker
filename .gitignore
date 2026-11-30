@@ -17,6 +17,7 @@ legacy-compat.json
 access.json
 access.json.tmp
 browser-authorizations.json
+display-preferences.json
 .hourly-auth-*
 hourly-rate-backup*.json
 hourly-rate-daily*.csv

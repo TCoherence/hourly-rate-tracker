@@ -1,4 +1,4 @@
-"""Salary changes preserve the pay that applied on each observed local day."""
+"""Salary changes preserve the pay that applied on each elapsed local day."""
 
 from datetime import datetime
 import json
@@ -73,8 +73,8 @@ class SalaryCalculationTests(unittest.TestCase):
         rows = observations("2024-12-31") + observations("2025-01-01")
         result = summarize(rows, settings, "rolling_year", stamp("2025-01-02T12:00"))
         # 2024 has 262 paid weekdays; 2025 has 261 paid weekdays.
-        self.assertEqual(result["income"], 2400)
-        self.assertEqual(result["actual_rate"], 1200)
+        self.assertEqual(result["income"], 260 * 800 + 2 * 1600)
+        self.assertEqual(result["actual_rate"], (260 * 800 + 2 * 1600) / 2)
         self.assertEqual(result["theoretical_rate"], 200)
 
     def test_missing_historical_salary_never_treats_that_work_as_free(self):
@@ -107,15 +107,16 @@ class SalaryCalculationTests(unittest.TestCase):
         self.assertIsNone(result["current_annual_salary"])
         self.assertIsNone(result["income"])
         self.assertIsNone(result["actual_rate"])
-        self.assertFalse(result["salary_incomplete"])
+        self.assertTrue(result["salary_incomplete"])
 
-    def test_unknown_observation_gap_does_not_require_salary(self):
+    def test_unknown_paid_day_without_salary_is_not_priced_as_zero(self):
         settings = {**SETTINGS, "annual_salary": None,
                     "salary_history": [change("2026-11-10", 417600)]}
         rows = observations("2026-11-09", "unknown") + observations("2026-11-10")
         result = summarize(rows, settings, "week", stamp("2026-11-10T11:00"))
-        self.assertFalse(result["salary_incomplete"])
-        self.assertEqual(result["income"], 1600)
+        self.assertTrue(result["salary_incomplete"])
+        self.assertIsNone(result["income"])
+        self.assertIsNone(result["actual_rate"])
 
 
 class SalarySettingsTests(unittest.TestCase):

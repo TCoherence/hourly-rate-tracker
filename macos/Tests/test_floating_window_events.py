@@ -77,10 +77,10 @@ class FloatingWindowEventsTest(unittest.TestCase):
                 self.assertEqual(after['manual_entries'], before['manual_entries'])
                 self.assertEqual(after['observations'][:len(before['observations'])], before['observations'])
                 self.assertEqual([item['state'] for item in after['observations'][len(before['observations']):]],
-                                 ['connected', 'unknown', 'connected'])
+                                 ['connected', 'unknown', 'connected', 'connected', 'unknown', 'connected'])
                 pauses = after['settings']['manual_pauses']
-                self.assertEqual(len(pauses), 1)
-                self.assertIsNotNone(pauses[0]['end'])
+                self.assertEqual(len(pauses), 2)
+                self.assertTrue(all(item['end'] is not None for item in pauses))
             finally:
                 server.shutdown()
                 server.server_close()

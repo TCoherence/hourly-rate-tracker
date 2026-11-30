@@ -49,7 +49,7 @@ class ManualCoreTests(unittest.TestCase):
         self.assertEqual(result["manual_days"], 6)
         self.assertEqual(result["recorded_days"], 6)
         self.assertEqual(result["estimated_hours"], 55)
-        self.assertEqual(result["income"], 4800)
+        self.assertEqual(result["income"], 7200)
         days = by_date(result)
         self.assertEqual(days["2037-11-12"]["work_hours"], 8.75)
         self.assertAlmostEqual(days["2037-11-12"]["vpn_work_hours"], 4 / 60)
@@ -80,7 +80,7 @@ class ManualCoreTests(unittest.TestCase):
                 self.assertEqual(day["coverage_percent"], 100)
                 self.assertEqual(day["manual_kind"], "daily_total")
                 self.assertEqual(result["timeline"], baseline["timeline"])
-                self.assertEqual(result["income"], 800)
+                self.assertEqual(result["income"], 3200)
         self.assertEqual(summarize(rows, SETTINGS, "week", now, []), baseline)
 
     def test_estimate_does_not_create_precise_time_intervals_or_observation_coverage(self):
@@ -98,7 +98,7 @@ class ManualCoreTests(unittest.TestCase):
         result = summarize([], SETTINGS, "week", stamp("2037-11-12T20:45"),
                            [estimate("2037-11-11", 0)])
         self.assertEqual(result["work_hours"], 0)
-        self.assertEqual(result["income"], 800)
+        self.assertEqual(result["income"], 3200)
         self.assertEqual(result["recorded_days"], 1)
         self.assertEqual(result["manual_days"], 1)
         self.assertIsNone(result["actual_rate"])
@@ -127,7 +127,7 @@ class ManualCoreTests(unittest.TestCase):
         self.assertEqual(day["vpn_work_hours"], 0)
         self.assertEqual(day["observed_hours"], 8)
         self.assertEqual(day["coverage_percent"], 100)
-        self.assertEqual(result["income"], 800)
+        self.assertEqual(result["income"], 3200)
         disconnected = [entry for entry in result["timeline"] if entry["state"] == "disconnected"]
         self.assertEqual([(entry["start"][11:16], entry["end"][11:16]) for entry in disconnected],
                          [("12:00", "13:00"), ("16:00", "17:00")])
@@ -153,7 +153,7 @@ class ManualCoreTests(unittest.TestCase):
         result = summarize([], SETTINGS, "today", stamp("2037-11-12T20:45"),
                            [estimate("2037-11-12", 11)])
         self.assertEqual(result["work_hours"], 0)
-        self.assertEqual(result["income"], 0)
+        self.assertEqual(result["income"], 800)
         self.assertEqual(result["manual_days"], 0)
 
     def test_salary_changes_and_weekends_apply_to_manual_dates(self):
@@ -161,8 +161,8 @@ class ManualCoreTests(unittest.TestCase):
         manual = [estimate("2037-11-09", 11), estimate("2037-11-10", 11), estimate("2037-11-14", 11)]
         result = summarize([], settings, "month", stamp("2037-11-15T12:00"), manual)
         self.assertEqual(result["work_hours"], 33)
-        self.assertEqual(result["income"], 2400)
-        self.assertAlmostEqual(result["actual_rate"], 2400 / 33)
+        self.assertEqual(result["income"], 11200)
+        self.assertAlmostEqual(result["actual_rate"], 11200 / 33)
         days = by_date(result)
         self.assertEqual(days["2037-11-09"]["income"], 800)
         self.assertEqual(days["2037-11-10"]["income"], 1600)
@@ -182,7 +182,8 @@ class ManualCoreTests(unittest.TestCase):
         result = summarize([], SETTINGS, "rolling_year", stamp("2026-11-12T12:00"), manual)
         self.assertEqual(result["work_hours"], 11)
         self.assertEqual(result["manual_days"], 1)
-        self.assertEqual(result["income"], 800)
+        self.assertEqual(result["income"], 262 * 800)
+        self.assertEqual(result["period_days"][0]["income"], 800)
         self.assertEqual(result["manual_entries"], [estimate("2025-11-12", 11)])
 
     def test_24_hour_endpoint_uses_local_midnight_and_dst_elapsed_hours(self):

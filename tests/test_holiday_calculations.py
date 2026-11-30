@@ -71,8 +71,8 @@ class PaidHolidayCalculationTests(unittest.TestCase):
         self.assertEqual(result['work_hours'], 10)
         self.assertEqual(result['paid_leave_hours'], 6)
         self.assertEqual(result['rate_denominator_hours'], 16)
-        self.assertEqual(result['income'], 1600)
-        self.assertEqual(result['actual_rate'], 100)
+        self.assertEqual(result['income'], 4000)
+        self.assertEqual(result['actual_rate'], 250)
         self.assertEqual(sum(day['paid_leave_hours'] for day in result['period_days']), 6)
 
     def test_holiday_credit_matches_daily_monthly_and_annual_summaries(self):
@@ -88,8 +88,10 @@ class PaidHolidayCalculationTests(unittest.TestCase):
                 self.assertEqual(result['work_hours'], 2)
                 self.assertEqual(result['paid_leave_hours'], 6)
                 self.assertEqual(result['rate_denominator_hours'], 8)
-                self.assertEqual(result['actual_rate'], day['actual_rate'])
-                self.assertEqual(result['income'], day['income'])
+                self.assertEqual(day['actual_rate'], 100)
+                # Each wider period includes additional fixed-salary weekdays.
+                self.assertEqual(result['income'], sum(item['income'] for item in result['period_days']))
+                self.assertEqual(result['actual_rate'], result['income'] / 8)
 
     def test_short_week_has_four_workdays_and_one_paid_holiday(self):
         rows = sum((observations(day) for day in
@@ -125,7 +127,7 @@ class PaidHolidayCalculationTests(unittest.TestCase):
     def test_future_holiday_never_receives_income_or_paid_leave(self):
         now = stamp('2026-11-25T12:00')
         result = summarize([], SETTINGS, 'week', now)
-        self.assertEqual(result['income'], 0)
+        self.assertEqual(result['income'], 2400)  # Monday through Wednesday, not future Thanksgiving.
         self.assertEqual(result['paid_leave_hours'], 0)
         days = calendar_month([], SETTINGS, date(2026, 11, 1), now)
         thanksgiving = next(day for day in days if day['date'] == '2026-11-26')
@@ -154,7 +156,7 @@ class PaidHolidayCalculationTests(unittest.TestCase):
         self.assertEqual(previous['start'], '2026-11-23')
         self.assertEqual(previous['paid_leave_hours'], 8)
         self.assertEqual(previous['rate_denominator_hours'], 16)
-        self.assertEqual(previous['actual_rate'], 100)
+        self.assertEqual(previous['actual_rate'], 250)
 
     def test_previous_complete_week_accounts_for_work_on_holiday(self):
         rows = observations('2026-11-23') + observations('2026-11-26', 2)
@@ -162,7 +164,7 @@ class PaidHolidayCalculationTests(unittest.TestCase):
         previous = result['period_comparison']
         self.assertEqual(previous['paid_leave_hours'], 6)
         self.assertEqual(previous['rate_denominator_hours'], 16)
-        self.assertEqual(previous['actual_rate'], 100)
+        self.assertEqual(previous['actual_rate'], 250)
 
     def test_personal_overrides_turn_weekend_into_workday_and_preset_into_workday(self):
         settings = {**SETTINGS, 'holiday_overrides': [
@@ -172,8 +174,8 @@ class PaidHolidayCalculationTests(unittest.TestCase):
         result = summarize(rows, settings, 'week', stamp('2026-11-29T18:00'))
         self.assertEqual(result['paid_leave_hours'], 0)
         self.assertEqual(result['work_hours'], 16)
-        self.assertAlmostEqual(result['income'], 2 * 208800 / 262)
-        self.assertAlmostEqual(result['actual_rate'], (208800 / 262) / 8)
+        self.assertAlmostEqual(result['income'], 6 * 208800 / 262)
+        self.assertAlmostEqual(result['actual_rate'], (6 * 208800 / 262) / 16)
         self.assertEqual([d['day_kind'] for d in result['period_days'] if d['date'] in
                           ('2026-11-26', '2026-11-28')], ['workday', 'workday'])
 
@@ -182,9 +184,9 @@ class PaidHolidayCalculationTests(unittest.TestCase):
                     'salary_history': [{'effective_from': '2026-11-27', 'annual_salary': 417600}],
                     'holiday_overrides': [{'date': '2026-11-27', 'kind': 'paid_holiday'}]}
         result = summarize([], settings, 'week', stamp('2026-11-27T18:00'))
-        self.assertEqual(result['income'], 2400)
+        self.assertEqual(result['income'], 4800)
         self.assertEqual(result['paid_leave_hours'], 16)
-        self.assertEqual(result['actual_rate'], 150)
+        self.assertEqual(result['actual_rate'], 300)
         holidays = [day for day in result['period_days'] if day['day_kind'] == 'paid_holiday']
         self.assertEqual([day['actual_rate'] for day in holidays], [100, 200])
 
@@ -217,7 +219,7 @@ class PaidHolidayCalculationTests(unittest.TestCase):
         self.assertEqual(first['date'], '2025-03-09')
         self.assertAlmostEqual(first['paid_leave_hours'], 8 * 12 / 23)
         self.assertAlmostEqual(result['paid_leave_hours'], first['paid_leave_hours'])
-        self.assertAlmostEqual(result['income'], first['income'])
+        self.assertAlmostEqual(result['income'], sum(day['income'] for day in result['period_days']))
         self.assertAlmostEqual(first['actual_rate'], (208800 / 262) / 8)
 
     def test_rolling_window_prorates_then_subtracts_work_in_first_holiday(self):
@@ -233,7 +235,7 @@ class PaidHolidayCalculationTests(unittest.TestCase):
         self.assertAlmostEqual(first['paid_leave_hours'], standard - 2)
         self.assertAlmostEqual(first['rate_denominator_hours'], standard)
         self.assertAlmostEqual(result['paid_leave_hours'], first['paid_leave_hours'])
-        self.assertAlmostEqual(result['actual_rate'], first['actual_rate'])
+        self.assertAlmostEqual(result['actual_rate'], result['income'] / standard)
         self.assertAlmostEqual(first['actual_rate'], (208800 / 262) / 8)
 
     def test_rolling_partial_holiday_retains_existing_whole_day_manual_estimate(self):
@@ -250,7 +252,7 @@ class PaidHolidayCalculationTests(unittest.TestCase):
         self.assertEqual(first['paid_leave_hours'], 0)
         self.assertEqual(result['work_hours'], 8)
         self.assertEqual(result['rate_denominator_hours'], 8)
-        self.assertAlmostEqual(result['income'], first['income'])
+        self.assertAlmostEqual(result['income'], sum(day['income'] for day in result['period_days']))
 
 
 if __name__ == '__main__':

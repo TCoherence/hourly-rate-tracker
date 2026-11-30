@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import argparse
 import errno
+import hashlib
 from datetime import date, datetime, timedelta
+from functools import lru_cache
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -19,6 +21,7 @@ import re
 import secrets
 import signal
 import sqlite3
+import stat
 import tempfile
 import threading
 import time
@@ -32,7 +35,7 @@ from binary_backup import MAX_SQLITE_BYTES, snapshot_file, restore_sqlite_file
 from autostart import AutostartError, LoginItem
 from instance import AlreadyRunning, InstanceLock
 from data_directory import DirectoryError, locked_data_directory
-from store import Store
+from store import Store, UnknownTimezoneChangeError, _manual_minute
 from power import PowerMonitor
 from screen_monitor import DisplayMonitor
 from screen_alerts import ScreenAlertTracker
@@ -41,6 +44,46 @@ from holidays import holiday_month
 import vpn
 
 ROOT = Path(__file__).resolve().parent
+
+
+@lru_cache(maxsize=1024)
+def _unknown_safe_local_ranges(day, zone):
+    """Ranges whose minute boundaries map to unique, continuous instants.
+
+    A wall-clock minute at a timezone transition can be repeated or missing.
+    Keep only ranges whose endpoints are unambiguous and each adjacent pair
+    is exactly one real minute apart. This is conservative at transition
+    edges and never assigns a correction to the wrong occurrence.
+    """
+    midnight = datetime.combine(day, datetime.min.time())
+
+    def unique_instant(offset):
+        wall = midnight + timedelta(minutes=offset)
+        instants = set()
+        for fold in (0, 1):
+            candidate = wall.replace(tzinfo=zone, fold=fold).timestamp()
+            if datetime.fromtimestamp(candidate, zone).replace(tzinfo=None) == wall:
+                instants.add(candidate)
+        return next(iter(instants)) if len(instants) == 1 else None
+
+    instants = [unique_instant(offset) for offset in range(1441)]
+    ranges = []
+    for minute in range(1440):
+        left, right = instants[minute:minute + 2]
+        if left is None or right is None or right - left != 60:
+            continue
+        if ranges and ranges[-1][1] == minute:
+            ranges[-1] = (ranges[-1][0], minute + 1)
+        else:
+            ranges.append((minute, minute + 1))
+    return tuple(ranges)
+
+
+def _unknown_safe_range_payload(day, zone):
+    def clock(value):
+        return f"{value // 60:02d}:{value % 60:02d}"
+    return [{"start": clock(begin), "end": clock(end)}
+            for begin, end in _unknown_safe_local_ranges(day, zone)]
 SYNC_SECONDS = 60
 POLL_SECONDS = 15
 DEFAULT_DATA = Path.home() / "Library" / "Application Support" / "HourlyRate"
@@ -90,6 +133,14 @@ class Application:
         self.system_sleeping = False
         self.power_error = None
         self.lock = threading.RLock()
+        self.display_preferences_path = self.store.path / "display-preferences.json"
+        self.display_language, self.display_language_initialized = self._read_display_language()
+        self.display_numbers_hidden = True
+        self.display_time_hidden = True
+        self.display_revision = 0
+        self.display_numbers_revision = 0
+        self.display_time_revision = 0
+        self.display_epoch = secrets.token_hex(16)
         self.cache_lock = threading.Lock()
         self.cache = {}
         self.demo_samples = None
@@ -105,6 +156,65 @@ class Application:
         self.display_monitor = display_monitor_factory()
         self.screen_tracker = ScreenAlertTracker(MAX_SAMPLE_GAP)
         self.screen_monitor_state = {"available": False, "message": "等待首次屏幕状态检查；未知时段不会触发提醒。"}
+
+    def _read_display_language(self):
+        """Read only a small private regular file; never follow a symlink."""
+        try:
+            fd = os.open(self.display_preferences_path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+            with os.fdopen(fd, "r", encoding="utf-8") as stream:
+                info = os.fstat(stream.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077 or info.st_size > 4096:
+                    return "system", False
+                value = json.load(stream)
+            if isinstance(value, dict) and value.get("language") in ("system", "zh", "en"):
+                return value["language"], True
+            return "system", False
+        except (OSError, ValueError, UnicodeError):
+            return "system", False
+
+    def display_preferences(self, patch=None):
+        """Share display choices, failing closed on every service startup."""
+        with self.lock:
+            if patch is not None:
+                if (not isinstance(patch, dict) or not patch or set(patch) - {"numbers_hidden", "time_hidden", "language", "initialize_language", "expected_epoch", "expected_numbers_revision", "expected_time_revision"}
+                        or ("language" in patch and "initialize_language" in patch)):
+                    raise ValueError("显示设置无效")
+                # A queued reveal must never leak across a backend restart.
+                if (not isinstance(patch.get("expected_epoch"), str) or
+                        not secrets.compare_digest(patch["expected_epoch"], self.display_epoch)):
+                    raise ValueError("服务已重启，请重新确认显示设置")
+                if not set(patch) & {"numbers_hidden", "time_hidden", "language", "initialize_language"}:
+                    raise ValueError("显示设置无效")
+                if any(key in patch and type(patch[key]) is not bool for key in ("numbers_hidden", "time_hidden")):
+                    raise ValueError("显示设置无效")
+                flags = {patch[key] for key in ("numbers_hidden", "time_hidden") if key in patch}
+                if len(flags) > 1:
+                    raise ValueError("请分别更新两项显示设置")
+                for key, expected, current in (("numbers_hidden", "expected_numbers_revision", self.display_numbers_revision),
+                                               ("time_hidden", "expected_time_revision", self.display_time_revision)):
+                    if patch.get(key) is False and (type(patch.get(expected)) is not int or patch[expected] != current):
+                        raise ValueError("显示设置已变化，请重新确认")
+                for key in ("language", "initialize_language"):
+                    if key in patch and (not isinstance(patch[key], str) or patch[key] not in ("system", "zh", "en")):
+                        raise ValueError("显示设置无效")
+                set_language = "language" in patch or ("initialize_language" in patch and not self.display_language_initialized)
+                language = patch.get("language", patch.get("initialize_language", self.display_language)) if set_language else self.display_language
+                initialized = self.display_language_initialized or set_language
+                if set_language and (language != self.display_language or not self.display_language_initialized):
+                    write_private_json(self.display_preferences_path, {"language": language})
+                numbers = patch.get("numbers_hidden", self.display_numbers_hidden)
+                clock = patch.get("time_hidden", self.display_time_hidden)
+                if ((numbers, clock, language, initialized) != (self.display_numbers_hidden, self.display_time_hidden, self.display_language, self.display_language_initialized)
+                        or any(patch.get(key) is True for key in ("numbers_hidden", "time_hidden"))):
+                    self.display_numbers_hidden, self.display_time_hidden, self.display_language = numbers, clock, language
+                    self.display_language_initialized = initialized
+                    self.display_revision += 1
+                    if "numbers_hidden" in patch: self.display_numbers_revision += 1
+                    if "time_hidden" in patch: self.display_time_revision += 1
+            return {"numbers_hidden": self.display_numbers_hidden, "time_hidden": self.display_time_hidden,
+                    "language": self.display_language, "language_initialized": self.display_language_initialized,
+                    "revision": self.display_revision, "epoch": self.display_epoch,
+                    "numbers_revision": self.display_numbers_revision, "time_revision": self.display_time_revision}
 
     def reset_screen_tracker(self):
         """Discard an unfinished interval after a restart or database restore."""
@@ -332,6 +442,8 @@ class Application:
             # Validate before changing/closing anything.
             from store import resolve_local_adapter, validate_settings
             new = resolve_local_adapter(validate_settings(patch, old, directory=self.store.path), self.store.path)
+            # Do this before closing sleeps or writing a provider boundary.
+            self.store.check_unknown_timezone_change(old["timezone"], new["timezone"])
             if new["tracking_enabled"] and new["provider"] == "verified_system" and not self.store.verification(new["service_id"])["verified"]:
                 raise ValueError("系统 VPN 需要完成已连接和已断开两次状态核对")
             provider_changed = any(old[k] != new[k] for k in ("provider", "service_id", "status_script_path", "tracking_enabled"))
@@ -420,6 +532,38 @@ class Application:
             zone = ZoneInfo(settings["timezone"])
             today = datetime.fromtimestamp(now, zone).date().isoformat()
             active = self.active_tracking(now, settings)
+            # The opt-in snapshot metadata is request-only; do not persist it.
+            # Older clients retain the original whole-run protection.
+            snapshot_edits = []
+            if isinstance(entries, list):
+                cleaned = []
+                for item in entries:
+                    if not isinstance(item, dict):
+                        cleaned.append(item)
+                        continue
+                    item = dict(item)
+                    marker = item.pop("active_run_start", None)
+                    sequence = item.pop("active_snapshot_seq", None)
+                    snapshot_zone = item.pop("active_timezone", None)
+                    snapshot_settings = item.pop("active_settings_revision", None)
+                    if marker is not None or sequence is not None or snapshot_zone is not None or snapshot_settings is not None:
+                        if (item.get("date") != today or item.get("kind") != "intervals_override"
+                                or not isinstance(marker, str) or type(sequence) is not int or sequence < 0
+                                or snapshot_zone != settings["timezone"]
+                                or snapshot_settings != hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
+                                or not active or marker != active["start"]):
+                            raise ValueError("自动记录状态或时区已变化，请重新读取工作历史；草稿仍在")
+                        cutoff = item.get("edit_cutoff")
+                        start = datetime.combine(datetime.fromtimestamp(now, zone).date(), datetime.min.time(), zone).timestamp()
+                        published = self.store.published_samples(start, now)
+                        status = self.store.sync_status()
+                        watermark = int(min(now, max((row["ts"] for row in published), default=start)) // 60) * 60
+                        if (type(cutoff) is not int or cutoff > watermark or sequence > status["published_seq"]
+                                or self.store.has_samples_after_before(sequence, cutoff)):
+                            raise ValueError("记录快照已变化，请重新读取工作历史；草稿仍在")
+                        snapshot_edits.append(item)
+                    cleaned.append(item)
+                entries = cleaned
             includes_tail = isinstance(entries, list) and any(isinstance(entry, dict) and entry.get("present_end") is not None for entry in entries)
             if includes_tail:
                 # Recheck while holding the collector lock: a stale browser
@@ -444,14 +588,15 @@ class Application:
                         raise ValueError("当前连接仍在记录，请先撤销当天修正，再使用补充")
                     if entry.get("kind") == "intervals_override":
                         cutoff = entry.get("edit_cutoff")
-                        if type(cutoff) is int and cutoff > active["locked_from_ts"]:
+                        if type(cutoff) is int and cutoff > active["locked_from_ts"] and entry not in snapshot_edits:
                             raise ValueError("当前连接仍在记录，不能修正进行中的时段；请重新打开工作历史")
-                        if previous and previous["kind"] == "intervals_override" and (previous.get("edit_cutoff") is None or previous["edit_cutoff"] > active["locked_from_ts"]):
+                        protected = cutoff if entry in snapshot_edits else active["locked_from_ts"]
+                        if previous and previous["kind"] == "intervals_override" and (previous.get("edit_cutoff") is None or type(protected) is not int or previous["edit_cutoff"] > protected):
                             raise ValueError("当前连接包含先前修正，请等待连接结束后再修改")
             def check_power_before_commit():
                 if not self.power_events.empty():
                     raise ValueError("自动记录状态已变化，请重新检查工作历史；草稿仍在")
-            if includes_tail:
+            if includes_tail or snapshot_edits:
                 self.store.save_manual_entries(entries, now=now, precommit=check_power_before_commit)
             else:
                 self.store.save_manual_entries(entries, now=now)
@@ -612,6 +757,7 @@ class Application:
                          "last_synced_at": iso(sync["last_synced_at"]),
                          "next_sync_at": iso(self.next_sync), "pending_count": sync["pending_count"]}
         return {"mode": "demo" if demo else "live", "summary": summary, "settings": settings,
+                "unknown_correction_count": sum(len(item.get("unknown_corrections", [])) for item in manual),
                 "vpn_verification": self.store.verification(settings["service_id"]),
                 "demo_salary": 180000 if demo else None, "collector": collector, "power_monitor": self.power_status(),
                 "screen_monitor": ({"available": False, "message": "演示模式不读取真实屏幕状态。"} if demo else self.screen_monitor_state),
@@ -695,22 +841,125 @@ class Application:
             sleeps = [s for s in self.store.sleep_intervals(start) if s["start"] < end]
             active = self.active_tracking(now, settings) if parsed == datetime.fromtimestamp(now, zone).date() else None
             manual = self.store.manual_entries()
+            sync = self.store.sync_status()
             result = history_day(self.store.published_samples(start - 45, end), settings, parsed, now,
-                                 manual, sleeps, self.store.sync_status()['pending_count'],
-                                 active["locked_from_ts"] if active else None)
+                                 manual, sleeps, sync['pending_count'])
             if active:
                 previous = next((e for e in manual if e["date"] == day), None)
+                cutoff = result["edit_cutoff"]
                 active["save_blocked"] = bool(previous and previous["kind"] == "intervals_override" and
-                    (previous.get("edit_cutoff") is None or previous["edit_cutoff"] > active["locked_from_ts"]))
+                    (previous.get("edit_cutoff") is None or cutoff is None or previous["edit_cutoff"] > cutoff))
                 if active["save_blocked"]:
                     active["message"] = "当前连接包含先前修正，为保留已有调整，请在连接结束后重新打开工作历史再修改。"
+                if cutoff is not None:
+                    # A newly connected run may begin after the latest published
+                    # sample; never describe its earlier unknown gap as live.
+                    active["locked_from"] = datetime.fromtimestamp(max(cutoff, active["locked_from_ts"]), zone).isoformat()
                 active.pop("locked_from_ts")
+                result["active_snapshot_seq"] = sync["published_seq"]
+                result["active_settings_revision"] = hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
             result["active_tracking"] = active
             result["edit_revision"] = self.store.manual_revision(day)
+            result["active_snapshot_edit_supported"] = True
+            entry = next((item for item in manual if item["date"] == day), None)
+            safe_ranges = _unknown_safe_local_ranges(parsed, zone)
+            reason = ("当天使用每日总时长估算，请先撤销估算再修正未知时段。" if entry and entry["kind"] == "daily_total" else
+                      "当天没有可安全表达的完整分钟。" if not safe_ranges else "")
+            result["unknown_corrections"] = entry.get("unknown_corrections", []) if entry else []
+            result["unknown_correction_available"] = not reason
+            result["unknown_correction_reason"] = reason
+            result["unknown_safe_ranges"] = _unknown_safe_range_payload(parsed, zone)
+            result["unknown_has_clock_change"] = safe_ranges != ((0, 1440),)
+            result["unknown_revision"] = self._unknown_revision(day, settings, sync["published_seq"], now)
             # Allows a newly loaded frontend to detect a still-running older
             # service before attempting the backwards-compatible tail request.
             result["present_manual_tail_supported"] = True
             return result
+
+    def _unknown_revision(self, day, settings, sequence, now):
+        """Version a day without invalidating it for harmless later samples."""
+        zone = ZoneInfo(settings["timezone"])
+        selected = date.fromisoformat(day)
+        start = datetime.combine(selected, datetime.min.time(), zone).timestamp()
+        end = datetime.combine(selected + timedelta(days=1), datetime.min.time(), zone).timestamp()
+        sleeps = [item for item in self.store.sleep_intervals(start) if item["start"] < end]
+        context = {"day": day, "today": datetime.fromtimestamp(now, zone).date().isoformat(),
+                   "sequence": sequence, "settings": settings, "sleeps": sleeps,
+                   "manual_revision": self.store.manual_revision(day)}
+        digest = hashlib.sha256(json.dumps(context, ensure_ascii=False, sort_keys=True,
+                                           separators=(",", ":")).encode()).hexdigest()
+        return f"{sequence}:{digest}"
+
+    def resolve_unknown(self, body, *, delete=False):
+        """Resolve one currently unknown span, without altering VPN samples."""
+        expected = {"date", "id", "revision"} if delete else {"date", "start", "end", "state", "revision"}
+        if not isinstance(body, dict) or set(body) != expected:
+            raise ValueError("未知时段修正字段无效")
+        day, revision = body["date"], body["revision"]
+        if not isinstance(day, str) or not isinstance(revision, str) or not re.fullmatch(r"[0-9]{1,19}:[a-f0-9]{64}", revision):
+            raise ValueError("请重新读取当天的未知时段")
+        with self.lock:
+            now = time.time()
+            settings = self.store.settings()
+            zone = ZoneInfo(settings["timezone"])
+            try:
+                selected = date.fromisoformat(day)
+            except (TypeError, ValueError):
+                raise ValueError("请选择有效日期") from None
+            if selected.isoformat() != day or selected >= date.max or selected > datetime.fromtimestamp(now, zone).date():
+                raise ValueError("请选择今天或过去的日期")
+            sequence = int(revision.split(":", 1)[0])
+            if sequence > self.store.sync_status()["published_seq"] or not secrets.compare_digest(revision, self._unknown_revision(day, settings, sequence, now)):
+                raise ValueError("当天记录或设置已变化，请重新读取后再修正")
+            if not self.power_events.empty():
+                raise ValueError("睡眠状态正在变化，请重新读取后再修正")
+            snapshot = self.history_day(day)
+            if not delete and not snapshot["unknown_correction_available"]:
+                raise ValueError(snapshot["unknown_correction_reason"])
+            corrections = list(snapshot["unknown_corrections"])
+            if delete:
+                ident = body["id"]
+                if not isinstance(ident, str) or not re.fullmatch(r"[a-f0-9]{32}", ident):
+                    raise ValueError("未知时段修正编号无效")
+                kept = [item for item in corrections if item["id"] != ident]
+                if len(kept) == len(corrections):
+                    raise ValueError("该修正已变化，请重新读取后重试")
+                corrections = kept
+            else:
+                start, end = _manual_minute(body["start"]), _manual_minute(body["end"], end=True)
+                if end <= start or body["state"] not in ("work", "nonwork"):
+                    raise ValueError("请选择有效的未知时段和修正类型")
+                if not any(a <= start < end <= b for a, b in _unknown_safe_local_ranges(selected, zone)):
+                    raise ValueError("所选时间包含重复、不存在或跨越时钟变化的时段，请选择页面显示的可修正范围。")
+                day_start = datetime.combine(selected, datetime.min.time(), zone)
+                begin_ts = (day_start + timedelta(minutes=start)).timestamp()
+                end_ts = (day_start + timedelta(minutes=end)).timestamp()
+                if end_ts > now or (snapshot["edit_cutoff"] is not None and end_ts > snapshot["edit_cutoff"]):
+                    raise ValueError("只能修正已同步且已经过去的未知时段")
+                # A late or not-yet-published sample may redefine the selected
+                # interval, so never overwrite it based on an older snapshot.
+                if self.store.has_samples_after_before(sequence, end_ts + 1e-6):
+                    raise ValueError("采样记录已变化，请重新读取后再修正")
+                matched = next((part for part in snapshot["segments"] if part["state"] == "unknown"
+                                and part["source"] in ("vpn", "sleep_unknown")
+                                and datetime.fromisoformat(part["start"]).timestamp() <= begin_ts
+                                and datetime.fromisoformat(part["end"]).timestamp() >= end_ts), None)
+                if matched is None:
+                    raise ValueError("所选范围不再完全未知，请重新读取后再修正")
+                if matched["source"] == "sleep_unknown" and not any(
+                        item["end"] is not None and item["start"] <= begin_ts and item["end"] >= end_ts
+                        for item in self.store.sleep_intervals(begin_ts)):
+                    raise ValueError("这段睡眠尚未结束，请唤醒后再修正")
+                if len(corrections) >= 200:
+                    raise ValueError("当天未知时段修正已达上限")
+                corrections.append({"id": secrets.token_hex(16), "start": body["start"], "end": body["end"], "state": body["state"]})
+            def check_power():
+                if not self.power_events.empty():
+                    raise ValueError("睡眠状态正在变化，请重新读取后再修正")
+            self.store.set_unknown_corrections(day, corrections, precommit=check_power)
+            with self.cache_lock:
+                self.cache.clear()
+            return self.history_day(day)
 
 
 class LocalServer(ThreadingHTTPServer):
@@ -794,6 +1043,8 @@ def handler_for(app):
                 return self.reply(401, {"error": "请通过 start-hourly-rate.command 重新打开本机入口"})
             if path.path == "/api/session":
                 return self.reply(200, {"csrf_token": app.token})
+            if path.path == "/api/display-preferences":
+                return self.reply(200, app.display_preferences())
             if path.path == "/api/autostart":
                 return self.reply(200, LoginItem(app.store.path, self.server.server_address[1]).status())
             if path.path == "/api/manual-entries":
@@ -982,6 +1233,11 @@ def handler_for(app):
                         return self.reply(400, {"error": str(error) or "备份格式无效"})
                     except (OSError, sqlite3.Error):
                         return self.reply(500, {"error": "无法创建本机回滚备份或恢复数据；请检查剩余空间后重试"})
+                if route in ("/api/unknown-corrections", "/api/unknown-corrections/delete"):
+                    try:
+                        return self.reply(200, app.resolve_unknown(body, delete=route.endswith("/delete")))
+                    except (ValueError, TypeError) as error:
+                        return self.reply(400, {"error": str(error) or "未知时段修正无效"})
                 if route in ("/api/manual-entries", "/api/manual-entries/delete"):
                     try:
                         if route == "/api/manual-entries":
@@ -994,7 +1250,17 @@ def handler_for(app):
                     except ValueError as error:
                         return self.reply(400, {"error": str(error)})
                 if route == "/api/settings":
-                    return self.reply(200, {"settings": app.settings(body)})
+                    try:
+                        return self.reply(200, {"settings": app.settings(body)})
+                    except UnknownTimezoneChangeError as error:
+                        return self.reply(400, {"error": str(error)})
+                if route == "/api/display-preferences":
+                    try:
+                        return self.reply(200, app.display_preferences(body))
+                    except ValueError as error:
+                        return self.reply(400, {"error": str(error)})
+                    except OSError:
+                        return self.reply(500, {"error": "无法保存本机显示设置"})
                 if route == "/api/manual-pause":
                     if set(body) != {"paused"} or type(body["paused"]) is not bool:
                         return self.reply(400, {"error": "请选择暂停或恢复计时"})

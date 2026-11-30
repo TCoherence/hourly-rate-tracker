@@ -78,10 +78,10 @@ test("holiday month grid follows Monday-first and handles leap dates and year bo
   assert.deepEqual(holidayMonthDays("2026-13"), []);
 });
 
-test("paid holiday rate is visible without presenting unknown work hours as zero", () => {
-  const day = { status:"unknown", day_kind:"paid_holiday", rate_status:"ready", work_hours:0, actual_rate:100 };
+test("paid holiday rate remains visible with unknown work shown as an estimate", () => {
+  const day = { status:"unknown", day_kind:"paid_holiday", rate_status:"ready", work_hours:0, paid_leave_hours:8, actual_rate:100 };
   assert.equal(trendValue(day, "actual_rate"), 100);
-  assert.equal(trendValue(day, "work_hours"), null);
+  assert.equal(trendValue(day, "work_hours"), 0);
   assert.equal(trendValue({ ...day, status:"future" }, "actual_rate"), null);
   assert.equal(trendValue({ ...day, rate_status:"missing_salary", actual_rate:null }, "actual_rate"), null);
 });

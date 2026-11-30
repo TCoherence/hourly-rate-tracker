@@ -14,6 +14,10 @@
     "，无手动记录": ", no manual record",
     "，尚未发生": ", upcoming",
     "，缺少记录": ", missing data",
+    "，已过时段均已暂停": ", tracking paused throughout elapsed time",
+    "，已过时段均已暂停，工时已隐藏": ", tracking paused throughout elapsed time; hours hidden",
+    "已过时段均已暂停；工时已隐藏。VPN 状态可单独查看。": "Tracking was paused throughout elapsed time; work time is hidden. VPN status can be viewed separately.",
+    "已过时段均已暂停；已计工时 0 小时。VPN 状态可单独查看。": "Tracking was paused throughout elapsed time; recorded work time is 0 hours. VPN status can be viewed separately.",
     "，已有记录，具体数字已隐藏": ", recorded; times hidden",
     "，总工时 ": ", total work time ",
     "尚未发生。": "Upcoming.",
@@ -85,7 +89,11 @@
       const date = button.dataset.date, day = days && days.get(date);
       button.classList.remove("history-unknown", "history-future", "history-level-0", "history-level-1", "history-level-2", "history-level-3", "history-level-4", "paid-holiday");
       if (!day) return;
-      const future = day.status === "future", unknown = day.status === "unknown";
+      const future = day.status === "future";
+      // work_time_status reflects explicit pause rules, while status still
+      // describes observation coverage. Don't pretend VPN was observed.
+      const paused = !future && day.work_time_status === "paused";
+      const unknown = day.status === "unknown" && !paused;
       const paidHoliday = day.day_kind === "paid_holiday";
       if (paidHoliday) button.classList.add("paid-holiday");
       button.classList.add(future ? "history-future" : unknown ? "history-unknown" : "history-level-" + level(day.work_hours));
@@ -93,9 +101,10 @@
       if (!small) { small = document.createElement("small"); button.append(small); }
       small.textContent = hidden || future || unknown ? "" : Number(Number(day.work_hours).toFixed(2)) + "h";
       const manual = day.manual_kind ? loc("，已有手动记录") : loc("，无手动记录");
-      button.setAttribute("aria-label", date.replaceAll("-", "/") + (paidHoliday ? loc("，带薪假日") : "") + (future ? loc("，尚未发生") : unknown ? loc("，缺少记录") : hidden ? loc("，已有记录，具体数字已隐藏") : loc("，总工时 ") + format(day.work_hours)) + (future ? "" : manual));
+      const calendarStatus = future ? loc("，尚未发生") : paused ? (hidden ? loc("，已过时段均已暂停，工时已隐藏") : loc("，已过时段均已暂停") + loc("，总工时 ") + format(day.work_hours)) : unknown ? loc("，缺少记录") : hidden ? loc("，已有记录，具体数字已隐藏") : loc("，总工时 ") + format(day.work_hours);
+      button.setAttribute("aria-label", date.replaceAll("-", "/") + (paidHoliday ? loc("，带薪假日") : "") + calendarStatus + (future ? "" : manual));
       if (button.classList.contains("selected")) {
-        details.textContent = (paidHoliday ? loc("带薪假日。") : "") + (future ? loc("尚未发生。") : unknown ? loc("当天没有足够的记录。") : hidden ? loc("当天已有工作记录，具体数字已隐藏。") + (day.manual_kind ? loc("包含手动记录。") : "") :
+        details.textContent = (paidHoliday ? loc("带薪假日。") : "") + (future ? loc("尚未发生。") : paused ? loc(hidden ? "已过时段均已暂停；工时已隐藏。VPN 状态可单独查看。" : "已过时段均已暂停；已计工时 0 小时。VPN 状态可单独查看。") : unknown ? loc("当天没有足够的记录。") : hidden ? loc("当天已有工作记录，具体数字已隐藏。") + (day.manual_kind ? loc("包含手动记录。") : "") :
           loc("当天总工时 ") + format(day.work_hours) + loc("，其中 VPN 原始记录 ") + format(day.vpn_work_hours) + loc("。") +
           (day.manual_kind ? (day.manual_kind === "daily_total" ? loc("已使用手动总时长作为当天合计。") : day.manual_kind === "intervals_override" ? loc("已使用手动修正时段作为当天合计。") : loc("已合并手动时间段，重叠部分只计一次。")) : loc("下方可添加手动记录。")) + loc(" VPN 原始记录保留，可查看或恢复。"));
       }

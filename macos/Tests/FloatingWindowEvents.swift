@@ -11,6 +11,7 @@ import SwiftUI
             if model.status == status && !model.isBusy { return }
             try await Task.sleep(nanoseconds: 50_000_000)
         }
+        fputs("Timed out waiting for \(status); actual=\(model.status), busy=\(model.isBusy)\n", stderr)
         throw Failure.timedOut
     }
 
@@ -25,6 +26,11 @@ import SwiftUI
             delegate.apply(try await bridge.dashboard())
             let model = delegate.model
             model.onTogglePause = { [weak delegate] in delegate?.togglePause() }
+            model.privacyAvailable = true
+            model.onPrivacyChange = { numbers, hours in
+                if let numbers { model.showNumbers = numbers }
+                if let hours { model.showTime = hours }
+            }
             let controller = FloatingPetWindowController(model: model)
             controller.showWindow(nil)
             guard let panel = controller.window else { throw Failure.invalidState }
@@ -46,6 +52,35 @@ import SwiftUI
                 try send(.leftMouseDown, point)
                 try send(.leftMouseUp, point)
             }
+            // Inspect the rendered donkey body itself, not just the declared
+            // frame: SwiftUI may compress a fixed frame inside an HStack.
+            // The opaque #b6a194 coat is independent of the card material.
+            func paintedBody() throws -> NSRect {
+                guard let view = panel.contentView,
+                      let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { throw Failure.invalidState }
+                view.layoutSubtreeIfNeeded()
+                view.displayIfNeeded()
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                var minX = bitmap.pixelsWide, minY = bitmap.pixelsHigh, maxX = -1, maxY = -1
+                for y in 0..<bitmap.pixelsHigh {
+                    for x in 0..<bitmap.pixelsWide {
+                        guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                        if abs(color.redComponent - 182.0/255) < 0.012 &&
+                           abs(color.greenComponent - 161.0/255) < 0.012 &&
+                           abs(color.blueComponent - 148.0/255) < 0.012 && color.alphaComponent > 0.98 {
+                            minX = min(minX, x); maxX = max(maxX, x)
+                            minY = min(minY, y); maxY = max(maxY, y)
+                        }
+                    }
+                }
+                guard maxX > minX, maxY > minY else { throw Failure.invalidState }
+                let scaleX = view.bounds.width / CGFloat(bitmap.pixelsWide)
+                let scaleY = view.bounds.height / CGFloat(bitmap.pixelsHigh)
+                return NSRect(x: panel.frame.minX + CGFloat(minX) * scaleX,
+                              y: panel.frame.maxY - CGFloat(maxY + 1) * scaleY,
+                              width: CGFloat(maxX - minX + 1) * scaleX,
+                              height: CGFloat(maxY - minY + 1) * scaleY)
+            }
             // A drag must move even with one coalesced move event, and must
             // not also act as a click and pin the panel open on mouse-up.
             let initial = panel.frame.origin
@@ -58,29 +93,134 @@ import SwiftUI
                   !model.pinned, panel.frame.size == NSSize(width: 128, height: 84)
             else { throw Failure.invalidState }
             // Click the collapsed animal to pin open, then the primary button.
+            let closedBody = try paintedBody()
             try click(NSPoint(x: 64, y: 50))
             try await Task.sleep(nanoseconds: 300_000_000)
-            guard panel.frame.size == NSSize(width: 228, height: 140) else { throw Failure.invalidState }
-            try click(NSPoint(x: 16, y: 13))
+            guard panel.frame.size == NSSize(width: 228, height: 152) else { throw Failure.invalidState }
+            let openBody = try paintedBody()
+            guard abs(openBody.minX - closedBody.minX) <= 1,
+                  abs(openBody.minY - closedBody.minY) <= 1,
+                  abs(openBody.width - closedBody.width) <= 1,
+                  abs(openBody.height - closedBody.height) <= 1 else {
+                fputs("Rendered artwork shifted or resized: closed=\(closedBody), open=\(openBody)\n", stderr)
+                throw Failure.invalidState
+            }
+            // The larger header keeps the action row higher than the previous
+            // compact layout; click the actual centre of the Pause button.
+            try click(NSPoint(x: 32, y: 23))
             try await waitFor(.paused, model: model)
             guard try await bridge.dashboard().collector.manualPaused else { throw Failure.invalidState }
-            try click(NSPoint(x: 16, y: 13))
+            try click(NSPoint(x: 32, y: 23))
             try await waitFor(.recording, model: model)
             guard try await !bridge.dashboard().collector.manualPaused else { throw Failure.invalidState }
 
-            // Opening at the right screen edge should keep the pet under the
-            // same pointer location instead of shifting it away on hover.
-            try click(NSPoint(x: 41, y: 120))
+            // Expanding must cover every part of the closed window. Otherwise
+            // entering near an edge can cause an immediate hover exit, then
+            // re-entry on collapse. Closing must not drift even when screen
+            // constraints move the expanded frame.
+            try click(NSPoint(x: 64, y: 125))
             try await Task.sleep(nanoseconds: 300_000_000)
             guard let screen = NSScreen.main, panel.frame.size == NSSize(width: 128, height: 84)
             else { throw Failure.invalidState }
-            panel.setFrameOrigin(NSPoint(x: screen.visibleFrame.maxX - 128 - 24, y: screen.visibleFrame.midY))
-            let petCenter = panel.frame.minX + 64
+            let bounds = screen.visibleFrame
+            let positions = [
+                NSPoint(x: bounds.minX, y: bounds.midY),
+                NSPoint(x: bounds.maxX - 128, y: bounds.midY),
+                NSPoint(x: bounds.midX - 64, y: bounds.minY),
+                NSPoint(x: bounds.midX - 64, y: bounds.maxY - 84),
+                NSPoint(x: bounds.minX, y: bounds.minY),
+                NSPoint(x: bounds.maxX - 128, y: bounds.minY),
+                NSPoint(x: bounds.minX, y: bounds.maxY - 84),
+                NSPoint(x: bounds.maxX - 128, y: bounds.maxY - 84),
+            ]
+            for origin in positions {
+                panel.setFrameOrigin(origin)
+                let closed = panel.frame
+                let bodyAtEdge = try paintedBody()
+                try click(NSPoint(x: 64, y: 50))
+                try await Task.sleep(nanoseconds: 300_000_000)
+                let expanded = panel.frame
+                let bottom = closed.maxY - 152 < bounds.minY
+                guard expanded.size == NSSize(width: 228, height: bottom ? 186 : 152),
+                      expanded.contains(closed), bounds.contains(expanded) else { throw Failure.invalidState }
+                let onRight = closed.midX - 64 + 228 > bounds.maxX
+                let petX: CGFloat = onRight ? 164 : 64
+                guard abs(expanded.minX + petX - closed.midX) <= 0.01 else { throw Failure.invalidState }
+                let expandedBody = try paintedBody()
+                guard abs(expandedBody.minX - bodyAtEdge.minX) <= 1,
+                      abs(expandedBody.minY - bodyAtEdge.minY) <= 1,
+                      abs(expandedBody.width - bodyAtEdge.width) <= 1,
+                      abs(expandedBody.height - bodyAtEdge.height) <= 1 else {
+                    fputs("Rendered edge artwork shifted: closed=\(bodyAtEdge), open=\(expandedBody)\n", stderr)
+                    throw Failure.invalidState
+                }
+                try click(NSPoint(x: petX, y: bottom ? 57 : 125))
+                try await Task.sleep(nanoseconds: 300_000_000)
+                guard panel.frame == closed else { throw Failure.invalidState }
+            }
+            // Drag an already expanded card all the way to the bottom-right.
+            // Clamp the animal, not the large card, then flip both directions.
+            panel.setFrameOrigin(NSPoint(x: bounds.midX - 64, y: bounds.midY))
+            let beforeDrag = panel.frame
+            let bodyBeforeDrag = try paintedBody()
             try click(NSPoint(x: 64, y: 50))
             try await Task.sleep(nanoseconds: 300_000_000)
-            guard panel.frame.size == NSSize(width: 228, height: 140),
-                  abs(panel.frame.minX + 187 - petCenter) < 1
-            else { throw Failure.invalidState }
+            let delta = NSPoint(x: bounds.maxX - 128 - beforeDrag.minX,
+                                y: bounds.minY - beforeDrag.minY)
+            try send(.leftMouseDown, NSPoint(x: 64, y: 125))
+            try send(.leftMouseDragged, NSPoint(x: 64 + delta.x, y: 125 + delta.y))
+            try send(.leftMouseUp, NSPoint(x: 64, y: 125))
+            try await Task.sleep(nanoseconds: 300_000_000)
+            guard panel.frame.size == NSSize(width: 228, height: 186),
+                  abs(panel.frame.maxX - bounds.maxX) < 1,
+                  abs(panel.frame.minY - bounds.minY) < 1 else {
+                fputs("Expanded drag snapped away from edge: \(panel.frame)\n", stderr)
+                throw Failure.invalidState
+            }
+            let draggedBody = try paintedBody()
+            guard abs(draggedBody.minX - bodyBeforeDrag.minX - delta.x) <= 1,
+                  abs(draggedBody.minY - bodyBeforeDrag.minY - delta.y) <= 1 else {
+                fputs("Expanded drag moved pet unexpectedly: before=\(bodyBeforeDrag), after=\(draggedBody), delta=\(delta)\n", stderr)
+                throw Failure.invalidState
+            }
+            if let path = ProcessInfo.processInfo.environment["HOURLY_EDGE_SCREENSHOT"], let view = panel.contentView,
+               let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))
+            }
+            // The saved location is the animal anchor, not the larger card.
+            let restored = FloatingPetWindowController(model: FloatingPetModel())
+            restored.showWindow(nil)
+            guard let restoredPanel = restored.window,
+                  restoredPanel.frame.size == NSSize(width: 128, height: 84),
+                  abs(restoredPanel.frame.minX - (bounds.maxX - 128)) < 1,
+                  abs(restoredPanel.frame.minY - bounds.minY) < 1 else {
+                fputs("Reopening lost the animal anchor: \(String(describing: restored.window?.frame))\n", stderr)
+                throw Failure.invalidState
+            }
+            restored.close()
+            // Both privacy buttons stay visible and clickable in the narrow
+            // header when the animal sits on the right and the card opens up.
+            try click(NSPoint(x: 27, y: 48))
+            try await Task.sleep(nanoseconds: 100_000_000)
+            guard model.showNumbers else { fputs("Amount toggle missed\n", stderr); throw Failure.invalidState }
+            try click(NSPoint(x: 70, y: 48))
+            try await Task.sleep(nanoseconds: 100_000_000)
+            guard model.showTime else { fputs("Time toggle missed\n", stderr); throw Failure.invalidState }
+            try click(NSPoint(x: 27, y: 48))
+            try click(NSPoint(x: 70, y: 48))
+            try await Task.sleep(nanoseconds: 100_000_000)
+            guard !model.showNumbers && !model.showTime else { throw Failure.invalidState }
+            // Pause/resume remain usable when the card opens upward.
+            try click(NSPoint(x: 32, y: 102))
+            try await waitFor(.paused, model: model)
+            try click(NSPoint(x: 32, y: 102))
+            try await waitFor(.recording, model: model)
+            try click(NSPoint(x: 164, y: 57))
+            try await Task.sleep(nanoseconds: 300_000_000)
+            guard abs(panel.frame.minX - (bounds.maxX - 128)) < 1,
+                  abs(panel.frame.minY - bounds.minY) < 1,
+                  panel.frame.size == NSSize(width: 128, height: 84) else { throw Failure.invalidState }
             print("FLOATING_WINDOW_EVENTS_OK")
         } catch {
             fputs("Isolated floating window event check failed: \(error)\n", stderr)

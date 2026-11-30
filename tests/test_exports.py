@@ -14,6 +14,7 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 from app import Application, LocalServer, handler_for
+from exporting import csv_daily
 
 ZONE = ZoneInfo("America/Los_Angeles")
 NOW = datetime(2037, 11, 14, 12, tzinfo=ZONE).timestamp()
@@ -106,6 +107,18 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(float(d["work_hours"]), expected["work_hours"])
         self.assertEqual(float(d["vpn_hours"]), expected["vpn_work_hours"])
         self.assertEqual(d["manual_kind"], "intervals_override")
+        self.assertEqual(d["work_time_status"], expected["work_time_status"])
+
+    def test_csv_distinguishes_full_pause_from_vpn_observation(self):
+        snapshot = self.app.store.export_snapshot()
+        start = datetime(2037, 11, 12, tzinfo=ZONE).timestamp()
+        end = datetime(2037, 11, 13, tzinfo=ZONE).timestamp()
+        snapshot["settings"]["manual_pauses"] = [{"start": start, "end": end}]
+        rows = list(csv.DictReader(io.StringIO(csv_daily(snapshot, NOW).decode("utf-8-sig"))))
+        paused = next(row for row in rows if row["date"] == "2037-11-12")
+        self.assertEqual(paused["status"], "unknown")
+        self.assertEqual(paused["work_time_status"], "paused")
+        self.assertEqual(float(paused["work_hours"]), 0)
 
     def test_csv_includes_paid_leave_without_vpn_records(self):
         self.app.store.save_settings({"holiday_overrides": [{"date": "2037-10-15", "kind": "paid_holiday"}]})

@@ -2,11 +2,57 @@ import AppKit
 import Foundation
 import WebKit
 
-private let usesChinese = Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") ?? false
-private func L(_ chinese: String, _ english: String) -> String { usesChinese ? chinese : english }
+private func L(_ chinese: String, _ english: String) -> String { PetLanguage.isChinese ? chinese : english }
+
+/// A compact template image stays legible on both light and dark menu bars.
+/// Its outlined ears and muzzle echo the floating donkey; a small mark signals
+/// the broad state without exposing salary or working hours.
+enum MenuBarVisual {
+    static func icon(for status: PetTrackingStatus) -> NSImage {
+        let image = NSImage(size: NSSize(width: 22, height: 18), flipped: false) { _ in
+            NSColor.black.setStroke()
+            NSColor.black.setFill()
+            let outline = NSBezierPath()
+            outline.lineWidth = 1.35
+            outline.lineCapStyle = .round
+            outline.lineJoinStyle = .round
+            // Ears and head, simplified from the existing mascot artwork.
+            outline.move(to: NSPoint(x: 5.7, y: 10))
+            outline.curve(to: NSPoint(x: 5.5, y: 16.2), controlPoint1: NSPoint(x: 4.5, y: 13), controlPoint2: NSPoint(x: 4.7, y: 15.6))
+            outline.curve(to: NSPoint(x: 8.5, y: 11.3), controlPoint1: NSPoint(x: 6.5, y: 16.5), controlPoint2: NSPoint(x: 8, y: 13.4))
+            outline.move(to: NSPoint(x: 9.7, y: 11.3))
+            outline.curve(to: NSPoint(x: 12.3, y: 16.2), controlPoint1: NSPoint(x: 10.1, y: 13.5), controlPoint2: NSPoint(x: 11.2, y: 16.3))
+            outline.curve(to: NSPoint(x: 12.4, y: 10), controlPoint1: NSPoint(x: 13.2, y: 15.7), controlPoint2: NSPoint(x: 13.5, y: 12.6))
+            outline.appendOval(in: NSRect(x: 3.2, y: 2, width: 12, height: 10))
+            outline.appendOval(in: NSRect(x: 7.1, y: 3.1, width: 6, height: 4.1))
+            outline.stroke()
+            NSBezierPath(ovalIn: NSRect(x: 5.9, y: 8, width: 1.3, height: 1.3)).fill()
+            NSBezierPath(ovalIn: NSRect(x: 11.1, y: 8, width: 1.3, height: 1.3)).fill()
+            let mark = NSBezierPath()
+            mark.lineWidth = 1.25
+            mark.lineCapStyle = .round
+            switch status {
+            case .recording:
+                NSBezierPath(ovalIn: NSRect(x: 17, y: 3.2, width: 3.2, height: 3.2)).fill()
+            case .paused, .nightPaused:
+                mark.move(to: NSPoint(x: 17.5, y: 3.4)); mark.line(to: NSPoint(x: 17.5, y: 6.5))
+                mark.move(to: NSPoint(x: 19.5, y: 3.4)); mark.line(to: NSPoint(x: 19.5, y: 6.5)); mark.stroke()
+            case .disconnected, .disabled:
+                mark.move(to: NSPoint(x: 17.2, y: 4.9)); mark.line(to: NSPoint(x: 20, y: 4.9)); mark.stroke()
+            case .unknown:
+                mark.move(to: NSPoint(x: 17.4, y: 3.6)); mark.line(to: NSPoint(x: 19.8, y: 6))
+                mark.move(to: NSPoint(x: 17.4, y: 6)); mark.line(to: NSPoint(x: 19.8, y: 3.6)); mark.stroke()
+            }
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = L("工作小驴", "Work donkey")
+        return image
+    }
+}
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
     private let model = FloatingPetModel()
     private var uiLock: AppInstanceLock?
     private var pet: FloatingPetWindowController!
@@ -16,10 +62,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     private var statusItem: NSStatusItem?
     private var pauseItem: NSMenuItem?
     private var stateItem: NSMenuItem?
+    private var petVisibilityItem: NSMenuItem?
+    private var hideHint: NSPopover?
+    private var hideFallback: NSPanel?
     private var browserGrantItem: NSMenuItem?
     private var refreshTimer: Timer?
+    private var displayTimer: Timer?
+    private var displayReadActive = false
+    private var displayEpoch: String?
+    private var displayReadGeneration = 0
+    private var displayRevision = -1
+    private var numberRevision = 0, timeRevision = 0
+    private var pendingNumberHides = 0, pendingTimeHides = 0
+    private struct PrivacyChange {
+        let numbers: Bool?, hours: Bool?, epoch: String, numberRevision: Int, timeRevision: Int
+    }
+    private var privacyQueue: [PrivacyChange] = []
+    private var retiredDisplayEpochs = Set<String>()
     private var refreshActive = false
     private var refreshPending = false
+    private var lastDashboard: ServiceBridge.Dashboard?
     private var starting = false
     private var grantCheckActive = false
     private var pendingSettingsOpen = false
@@ -52,39 +114,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         model.onEnableTracking = { [weak self] in self?.enableTracking() }
         model.onOpenSettings = { [weak self] in self?.openTrackingSettings() }
         model.onOpenDashboard = { [weak self] in self?.openDashboard() }
-        model.onHide = { [weak self] in self?.pet.close() }
+        model.onHide = { [weak self] in self?.hidePet() }
+        model.onPrivacyChange = { [weak self] numbers, hours in self?.changePrivacy(numbers: numbers, hours: hours) }
         installMenu()
-        pet.showWindow(nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(systemLocaleChanged),
+                                               name: NSLocale.currentLocaleDidChangeNotification, object: nil)
+        showPet()
         startOrReconnect(openDashboardAfter: true)
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
+        }
+        displayTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refreshDisplayPreferences() }
         }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
         refreshTimer?.invalidate()
+        displayTimer?.invalidate()
         DistributedNotificationCenter.default().removeObserver(self)
+        NotificationCenter.default.removeObserver(self)
         // The service may also be used by a browser or login item. Do not stop it.
     }
 
     private func installMenu() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.image = NSImage(systemSymbolName: "clock", accessibilityDescription: L("工作占用", "Work Time"))
+        item.button?.image = MenuBarVisual.icon(for: .unknown)
+        item.button?.toolTip = L("工作占用 · 正在连接", "Work Time · Connecting")
         let menu = NSMenu()
+        menu.delegate = self
         let state = NSMenuItem(title: L("正在连接本机服务…", "Connecting to local service…"), action: nil, keyEquivalent: "")
         state.isEnabled = false
         menu.addItem(state)
         menu.addItem(.separator())
         addMenu(menu, L("打开仪表盘", "Open Dashboard"), #selector(openDashboardAction), "")
+        addMenu(menu, L("设置…", "Settings…"), #selector(openSettingsAction), ",")
         let grant = addMenu(menu, L("检查仪表盘授权中…", "Checking dashboard authorization…"), #selector(reauthorizeDashboardAction), "")
         grant.isEnabled = false
         browserGrantItem = grant
-        addMenu(menu, L("显示浮窗", "Show Floating Pet"), #selector(showPetAction), "")
+        petVisibilityItem = addMenu(menu, L("显示浮窗", "Show Floating Pet"), #selector(togglePetAction), "")
+        let edgeHide = addMenu(menu, L("靠边自动隐藏", "Auto-hide at Screen Edge"), #selector(toggleEdgeHideAction), "")
+        edgeHide.state = pet.edgeAutoHide ? .on : .off
         let pause = addMenu(menu, L("暂停计时", "Pause Tracking"), #selector(togglePauseAction), "")
         pause.isEnabled = false
         addMenu(menu, L("重新连接", "Reconnect"), #selector(reconnectAction), "")
         menu.addItem(.separator())
-        addMenu(menu, L("退出浮窗应用", "Quit Floating App"), #selector(quitAction), "q")
+        addMenu(menu, L("退出浮窗（不停止后台）", "Quit Floating App (keep service)"), #selector(quitAction), "q")
         item.menu = menu
         statusItem = item
         pauseItem = pause
@@ -99,9 +174,124 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         return item
     }
 
+    /// Called for every authenticated preference response, including changes
+    /// made by another browser. Avoid rebuilding the window or losing drafts.
+    func applyLanguagePreference(_ value: String) {
+        let previous = PetLanguage.preference
+        guard PetLanguage.setPreference(value), previous != value else { return }
+        refreshLanguagePresentation()
+    }
+
+    private func refreshLanguagePresentation() {
+        model.languageRevision &+= 1
+        for item in statusItem?.menu?.items ?? [] {
+            switch item.action {
+            case #selector(openDashboardAction): item.title = L("打开仪表盘", "Open Dashboard")
+            case #selector(openSettingsAction): item.title = L("设置…", "Settings…")
+            case #selector(toggleEdgeHideAction): item.title = L("靠边自动隐藏", "Auto-hide at Screen Edge")
+            case #selector(reconnectAction): item.title = L("重新连接", "Reconnect")
+            case #selector(quitAction): item.title = L("退出浮窗（不停止后台）", "Quit Floating App (keep service)")
+            default: break
+            }
+        }
+        updatePetVisibilityItem()
+        webView?.window?.title = L("工作占用", "Work Time")
+        // Re-render the last authenticated snapshot immediately; do not wait
+        // for the slower dashboard poll or reload a possibly edited page.
+        if let lastDashboard, !model.isBusy { apply(lastDashboard) }
+        else { refresh() }
+    }
+
+    @objc private func systemLocaleChanged() {
+        if PetLanguage.preference == "system" { refreshLanguagePresentation() }
+    }
+
     @objc private func openDashboardAction() { openDashboard() }
-    @objc private func showPetAction() { pet.showWindow(nil) }
-    @objc private func showExistingPet(_ notification: Notification) { pet.showWindow(nil) }
+    @objc private func openSettingsAction() { openTrackingSettings() }
+
+    func menuWillOpen(_ menu: NSMenu) { updatePetVisibilityItem() }
+
+    private func updatePetVisibilityItem() {
+        petVisibilityItem?.title = pet.window?.isVisible == true && !pet.isTucked
+            ? L("隐藏浮窗", "Hide Floating Pet") : L("显示浮窗", "Show Floating Pet")
+    }
+
+    private func showPet() {
+        hideHint?.close()
+        hideFallback?.close()
+        hideFallback = nil
+        pet.showWindow(nil)
+        updatePetVisibilityItem()
+    }
+
+    private func hidePet() {
+        let frame = pet.window?.frame
+        let visibleFrame = pet.window?.screen?.visibleFrame ?? NSScreen.main?.visibleFrame
+        pet.close()
+        updatePetVisibilityItem()
+        // A menu action runs while the menu is still tracking. Defer the hint
+        // until it closes, or the closing click can immediately dismiss it.
+        DispatchQueue.main.async { [weak self] in self?.showHideHintIfNeeded(frame: frame, visibleFrame: visibleFrame) }
+    }
+
+    private func showHideHintIfNeeded(frame: NSRect?, visibleFrame: NSRect?) {
+        let key = "hourly.menuBar.hideHintShown"
+        guard pet.window?.isVisible == false, !UserDefaults.standard.bool(forKey: key) else { return }
+        let label = NSTextField(wrappingLabelWithString: L(
+            "小驴已隐藏。在屏幕顶栏点击小驴图标，选择“显示浮窗”即可找回。隐藏不会暂停计时。",
+            "Your donkey is hidden. Choose Show Floating Pet from the donkey in the menu bar to bring it back. Hiding does not pause tracking."))
+        label.frame = NSRect(x: 12, y: 10, width: 246, height: 64)
+        label.font = NSFont.systemFont(ofSize: 12)
+        let view = NSView(frame: NSRect(x: 0, y: 0, width: 270, height: 84))
+        view.addSubview(label)
+        if let button = statusItem?.button, button.window?.isVisible == true {
+            let controller = NSViewController(); controller.view = view
+            let popover = NSPopover(); popover.contentViewController = controller; popover.behavior = .transient
+            hideHint = popover
+            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            if popover.isShown {
+                UserDefaults.standard.set(true, forKey: key)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak self, weak popover] in
+                    popover?.close()
+                    if self?.hideHint === popover { self?.hideHint = nil }
+                }
+                return
+            }
+            hideHint = nil
+        }
+        // Some macOS menu bars do not expose a usable popover anchor. Show a
+        // short, non-activating hint near the pet instead of losing guidance.
+        guard let bounds = visibleFrame else { return }
+        let origin = frame?.origin ?? NSPoint(x: bounds.midX, y: bounds.midY)
+        let x = min(max(origin.x, bounds.minX), max(bounds.minX, bounds.maxX - 270))
+        let y = min(max(origin.y, bounds.minY), max(bounds.minY, bounds.maxY - 84))
+        let panel = NSPanel(contentRect: NSRect(x: x, y: y, width: 270, height: 84),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.level = .floating; panel.isOpaque = false; panel.backgroundColor = .clear
+        panel.hasShadow = true; panel.isReleasedWhenClosed = false; panel.ignoresMouseEvents = true
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        let background = NSVisualEffectView(frame: view.bounds)
+        background.material = .popover; background.blendingMode = .behindWindow; background.state = .active
+        background.wantsLayer = true; background.layer?.cornerRadius = 12
+        label.removeFromSuperview(); background.addSubview(label); panel.contentView = background
+        hideFallback = panel; panel.orderFrontRegardless()
+        guard panel.isVisible else { hideFallback = nil; return }
+        UserDefaults.standard.set(true, forKey: key)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak self, weak panel] in
+            panel?.close()
+            if self?.hideFallback === panel { self?.hideFallback = nil }
+        }
+    }
+
+    @objc private func togglePetAction() {
+        if pet.window?.isVisible == true && !pet.isTucked { hidePet() } else { showPet() }
+    }
+    @objc private func toggleEdgeHideAction(_ sender: NSMenuItem) {
+        pet.setEdgeAutoHide(!pet.edgeAutoHide)
+        sender.state = pet.edgeAutoHide ? .on : .off
+        updatePetVisibilityItem()
+    }
+    @objc private func showExistingPet(_ notification: Notification) { showPet() }
     @objc private func togglePauseAction() {
         if model.status == .disabled {
             model.canEnableTracking ? enableTracking() : openTrackingSettings()
@@ -122,7 +312,99 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         view.load(URLRequest(url: url))
     }
 
-    private func clear(_ message: String) {
+    private func setMenuState(_ status: PetTrackingStatus, _ description: String) {
+        stateItem?.title = description
+        statusItem?.button?.image = MenuBarVisual.icon(for: status)
+        statusItem?.button?.toolTip = L("工作占用 · ", "Work Time · ") + description
+        statusItem?.button?.setAccessibilityLabel(L("工作占用 · ", "Work Time · ") + description)
+    }
+
+    private func hideDisplayValues() {
+        displayReadGeneration += 1
+        if model.showNumbers { model.showNumbers = false }
+        if model.showTime { model.showTime = false }
+        if model.privacyAvailable { model.privacyAvailable = false }
+    }
+
+    private func applyDisplayPreferences(_ value: ServiceBridge.DisplayPreferences) {
+        guard ["system", "zh", "en"].contains(value.language), value.revision >= 0,
+              value.epoch.range(of: "^[a-f0-9]{32}$", options: .regularExpression) != nil else {
+            hideDisplayValues(); return
+        }
+        if displayEpoch != value.epoch {
+            guard !retiredDisplayEpochs.contains(value.epoch) else { return }
+            if let displayEpoch { retiredDisplayEpochs.insert(displayEpoch) }
+            hideDisplayValues()
+            displayEpoch = value.epoch
+            displayRevision = -1
+        }
+        guard value.revision >= displayRevision else { return }
+        displayRevision = value.revision
+        numberRevision = value.numbersRevision
+        timeRevision = value.timeRevision
+        let showNumbers = !value.numbersHidden && pendingNumberHides == 0
+        let showTime = !value.timeHidden && pendingTimeHides == 0
+        if model.showNumbers != showNumbers { model.showNumbers = showNumbers }
+        if model.showTime != showTime { model.showTime = showTime }
+        if !model.privacyAvailable { model.privacyAvailable = true }
+        applyLanguagePreference(value.language)
+    }
+
+    private func refreshDisplayPreferences() {
+        guard let client, !displayReadActive, !model.privacyBusy, !starting else { return }
+        displayReadActive = true
+        let requestGeneration = generation
+        let readGeneration = displayReadGeneration
+        Task {
+            defer { self.displayReadActive = false }
+            do {
+                let value = try await client.displayPreferences()
+                guard requestGeneration == self.generation, readGeneration == self.displayReadGeneration, !self.model.privacyBusy else { return }
+                self.applyDisplayPreferences(value)
+            } catch {
+                guard requestGeneration == self.generation, readGeneration == self.displayReadGeneration, !self.model.privacyBusy else { return }
+                self.hideDisplayValues()
+            }
+        }
+    }
+
+    private func changePrivacy(numbers: Bool?, hours: Bool?) {
+        guard model.privacyAvailable, let epoch = displayEpoch,
+              !model.privacyBusy || numbers == false || hours == false else { return }
+        if numbers == false { model.showNumbers = false; pendingNumberHides += 1 }
+        if hours == false { model.showTime = false; pendingTimeHides += 1 }
+        privacyQueue.append(PrivacyChange(numbers: numbers, hours: hours, epoch: epoch,
+                                          numberRevision: numberRevision, timeRevision: timeRevision))
+        if !model.privacyBusy { processPrivacyQueue() }
+    }
+
+    private func processPrivacyQueue() {
+        guard let client, !privacyQueue.isEmpty else { model.privacyBusy = false; return }
+        model.privacyBusy = true
+        let change = privacyQueue.removeFirst()
+        let requestGeneration = generation
+        Task {
+            do {
+                let value = try await client.setDisplayPreferences(
+                    numbersHidden: change.numbers.map(!), timeHidden: change.hours.map(!),
+                    expectedEpoch: change.epoch,
+                    expectedNumbersRevision: change.numbers == true ? change.numberRevision : nil,
+                    expectedTimeRevision: change.hours == true ? change.timeRevision : nil)
+                if change.numbers == false { self.pendingNumberHides -= 1 }
+                if change.hours == false { self.pendingTimeHides -= 1 }
+                if requestGeneration == self.generation { self.applyDisplayPreferences(value) }
+            } catch {
+                if change.numbers == false { self.pendingNumberHides -= 1 }
+                if change.hours == false { self.pendingTimeHides -= 1 }
+                if requestGeneration == self.generation { self.hideDisplayValues() }
+            }
+            self.processPrivacyQueue()
+        }
+    }
+
+    private func clear(_ message: String, hidePrivacy: Bool = true) {
+        lastDashboard = nil
+        if hidePrivacy { hideDisplayValues() }
         model.status = .unknown
         model.canEnableTracking = false
         model.actualRate = nil
@@ -131,7 +413,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         model.standardHours = nil
         model.isBusy = false
         pauseItem?.isEnabled = false
-        stateItem?.title = message
+        setMenuState(.unknown, message)
     }
 
     private func startOrReconnect(openDashboardAfter: Bool) {
@@ -146,7 +428,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
                 self.client = ServiceBridge(directory: directory)
                 self.starting = false
                 self.refresh()
-                if openDashboardAfter { self.openDashboard() }
+                self.refreshDisplayPreferences()
+                if openDashboardAfter || self.pendingSettingsOpen { self.openDashboard() }
             } catch {
                 self.client = nil
                 self.starting = false
@@ -180,6 +463,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     private func apply(_ data: ServiceBridge.Dashboard) {
+        lastDashboard = data
         let settings = data.settings
         let collector = data.collector
         model.isTrackingEnabled = settings.trackingEnabled
@@ -190,21 +474,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         }
         if collector.manualPaused {
             model.status = .paused
-            stateItem?.title = settings.trackingEnabled ? L("已手动暂停", "Manually paused") : L("已暂停；VPN 计时未启用", "Paused; VPN tracking disabled")
+            setMenuState(.paused, settings.trackingEnabled ? L("手动暂停 · 直到手动恢复", "Manually paused · resume manually") : L("手动暂停 · VPN 计时未启用", "Manually paused · VPN tracking disabled"))
         } else if !settings.trackingEnabled {
             model.status = .disabled
-            stateItem?.title = L("VPN 计时尚未启用", "VPN tracking disabled")
+            setMenuState(.disabled, L("计时未开启 · 请先配置来源", "Tracking disabled · configure a source"))
         } else if collector.nightPaused {
             model.status = .nightPaused
-            stateItem?.title = L("夜间规则暂停中", "Paused by nighttime rule")
+            setMenuState(.nightPaused, L("夜间自动暂停 · 规则结束后恢复", "Night pause · resumes after the rule"))
         } else if collector.state == "connected" {
             model.status = .recording
-            stateItem?.title = L("正在记录工时", "Recording work time")
+            setMenuState(.recording, L("正在记录 · VPN 已连接", "Recording · VPN connected"))
         } else if collector.state == "disconnected" {
             model.status = .disconnected
-            stateItem?.title = L("VPN 未连接", "VPN disconnected")
+            setMenuState(.disconnected, L("VPN 未连接 · 暂不计时", "VPN disconnected · not tracking"))
         } else {
-            clear(L("VPN 状态未知", "VPN status unknown"))
+            clear(L("VPN 状态未知 · 暂不计时", "VPN status unknown · not tracking"), hidePrivacy: false)
             return
         }
         func rate(_ value: Double?) -> String? {
@@ -315,10 +599,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             if case .success(let output) = result { value = output as? String } else { value = nil }
             guard value != "opened" else { return }
             let alert = NSAlert()
-            alert.messageText = L("请打开计时设置", "Open tracking settings")
+            alert.messageText = L("打开设置", "Open Settings")
             alert.informativeText = value == "history"
                 ? L("请先保存或关闭工作历史，再点击仪表盘右上角的设置。", "Save or close Work History, then choose Settings in the dashboard.")
-                : L("请在仪表盘右上角点击设置并配置 VPN 来源。", "Choose Settings in the dashboard and configure a VPN source.")
+                : L("请在仪表盘右上角点击设置。", "Choose Settings in the top right of the dashboard.")
             alert.addButton(withTitle: L("确定", "OK"))
             alert.runModal()
         }

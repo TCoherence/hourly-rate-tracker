@@ -35,36 +35,16 @@
   const providers = { script: "本机状态脚本", legacy_script: "本机状态脚本（旧记录）", verified_system: "需核对的系统 VPN", system: "系统 VPN", cisco: "Cisco", disabled: "未启用", system_power: "系统睡眠" };
   let busy = false;
   let previous = "";
-  const queryPrivacy = new URLSearchParams(window.location.search).get("privacy");
-  let fallbackNumbers = queryPrivacy === "1" || queryPrivacy === "numbers";
-  let fallbackTime = queryPrivacy === "1" || queryPrivacy === "time";
-  let privacyState = { numbers: fallbackNumbers, time: fallbackTime };
-  let previousNumbers = null;
-  function parsePrivacy(value) {
-    try {
-      const data = JSON.parse(value);
-      return data && typeof data.numbers === "boolean" && typeof data.time === "boolean" ? data : null;
-    } catch (_) { return null; }
-  }
+  // Never fall back to a browser-local reveal when the shared controller is unavailable.
   function currentPrivacy() {
     const shared = window.hourlyPrivacy;
-    if (shared && typeof shared.isTimeHidden === "function" && typeof shared.isNumbersHidden === "function") {
-      privacyState = { numbers: shared.isNumbersHidden(), time: shared.isTimeHidden() };
-      return privacyState;
+    if (shared && typeof shared.isTimeHidden === "function" && typeof shared.isNumbersHidden === "function" &&
+        typeof shared.applyShared === "function" && typeof shared.forceHidden === "function") {
+      return { numbers: shared.isNumbersHidden(), time: shared.isTimeHidden() };
     }
-    try {
-      const raw = localStorage.getItem("hourly-privacy-v2");
-      const saved = parsePrivacy(raw);
-      if (saved) privacyState = { numbers: saved.numbers || fallbackNumbers, time: saved.time || fallbackTime };
-      else if (raw !== null) privacyState = { numbers: true, time: true };
-      else {
-        const legacy = localStorage.getItem("hourly-privacy-hidden");
-        if (legacy === "1") privacyState = { numbers: true, time: true };
-        else if (legacy === "0") privacyState = { numbers: fallbackNumbers, time: fallbackTime };
-      }
-    } catch (_) { /* Keep the last known state when storage is unavailable. */ }
-    return privacyState;
+    return { numbers: true, time: true };
   }
+  let previousNumbers = null;
   function privacyHidden() { return currentPrivacy().time; }
   function numbersHidden() { return currentPrivacy().numbers; }
   function applyPrivacy() {
@@ -131,30 +111,111 @@
     }
   }
   $("refresh-log").addEventListener("click", refresh);
-  window.addEventListener("storage", event => {
-    if (event.key === "hourly-privacy-v2" || event.key === "hourly-privacy-hidden" || event.key === null) {
-      const value = event.key === "hourly-privacy-v2" ? parsePrivacy(event.newValue) : null;
-      if (value) { fallbackNumbers = false; fallbackTime = false; privacyState = { numbers: value.numbers, time: value.time }; }
-      else if (event.key === "hourly-privacy-hidden" && (event.newValue === "0" || event.newValue === "1")) {
-        try {
-          if (!parsePrivacy(localStorage.getItem("hourly-privacy-v2"))) {
-            fallbackNumbers = false; fallbackTime = false;
-            privacyState = { numbers: event.newValue === "1", time: event.newValue === "1" };
-          }
-        } catch (_) { /* Keep the last safe state. */ }
-      }
-      applyPrivacy();
-    }
-  });
-  window.addEventListener("hourly:privacy-change", event => {
-    if (event.detail && typeof event.detail.numbersHidden === "boolean" && typeof event.detail.timeHidden === "boolean") {
-      fallbackNumbers = false; fallbackTime = false;
-      privacyState = { numbers: event.detail.numbersHidden, time: event.detail.timeHidden };
-    }
-    applyPrivacy();
-  });
+  window.addEventListener("hourly:privacy-change", applyPrivacy);
   window.addEventListener("hourly:language-change", () => { previous = ""; applyPrivacy(); });
   window.addEventListener("pageshow", applyPrivacy);
+  // The log page does not load the dashboard script: use the same authenticated,
+  // fail-closed preference protocol here so it stays in sync with all views.
+  const shared = window.hourlyPrivacy;
+  if (shared && typeof shared.forceHidden === "function" && typeof shared.applyShared === "function") {
+    let current = null, epoch = null, revision = -1, available = false, polling = false, pending = 0;
+    let lockNumbers = false, lockTime = false, queue = Promise.resolve();
+    let numberBaseline = Infinity, timeBaseline = Infinity, numberEpoch = null, timeEpoch = null;
+    const retired = new Set();
+    async function request(path, options) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 1200);
+      try { return await fetch(path, Object.assign({}, options, { signal: controller.signal })); }
+      finally { clearTimeout(timer); }
+    }
+    function unavailable() {
+      available = false;
+      shared.forceHidden();
+      window.dispatchEvent(new CustomEvent("hourly:display-pending"));
+    }
+    function accept(value) {
+      if (!value || typeof value.numbers_hidden !== "boolean" || typeof value.time_hidden !== "boolean" ||
+          !["system", "zh", "en"].includes(value.language) || typeof value.language_initialized !== "boolean" ||
+          !Number.isSafeInteger(value.revision) || value.revision < 0 ||
+          !Number.isSafeInteger(value.numbers_revision) || value.numbers_revision < 0 ||
+          !Number.isSafeInteger(value.time_revision) || value.time_revision < 0 ||
+          typeof value.epoch !== "string" || !/^[a-f0-9]{32}$/.test(value.epoch)) {
+        throw new Error("Invalid display preferences");
+      }
+      if (epoch !== value.epoch) {
+        if (retired.has(value.epoch)) return current;
+        if (epoch) retired.add(epoch);
+        shared.forceHidden();
+        epoch = value.epoch; revision = -1;
+      }
+      if (value.revision < revision) return current;
+      revision = value.revision; current = value; available = true;
+      // Only a newer hide confirmation can release a pending cross-tab hold.
+      // An older in-flight read may describe an unrelated previous hide.
+      if (value.numbers_hidden && lockNumbers &&
+          ((numberEpoch && value.epoch !== numberEpoch) || value.numbers_revision > numberBaseline)) lockNumbers = false;
+      if (value.time_hidden && lockTime &&
+          ((timeEpoch && value.epoch !== timeEpoch) || value.time_revision > timeBaseline)) lockTime = false;
+      shared.applyShared(value.numbers_hidden || lockNumbers, value.time_hidden || lockTime);
+      window.dispatchEvent(new CustomEvent("hourly:display-preferences", { detail: value }));
+      return value;
+    }
+    async function refreshPreferences() {
+      if (polling || pending) return;
+      polling = true;
+      try {
+        const response = await request("/api/display-preferences", { credentials: "same-origin", cache: "no-store", headers: authHeaders() });
+        if (!response.ok) throw new Error("Display preferences unavailable");
+        const value = await response.json();
+        if (!pending) accept(value);
+      } catch (_) { unavailable(); }
+      finally { polling = false; }
+    }
+    window.hourlyDisplayPreferences = {
+      current: () => available ? current : null,
+      update(patch) {
+        // Capture the service instance at the time the user acts, not when a
+        // queued request happens to be sent after a restart.
+        const expectedEpoch = available && current ? current.epoch : null;
+        if (!expectedEpoch) { unavailable(); return Promise.reject(new Error("Display preferences unavailable")); }
+        pending++;
+        window.dispatchEvent(new CustomEvent("hourly:display-pending"));
+        const task = queue.then(async () => {
+          const session = await request("/api/session", { credentials: "same-origin", cache: "no-store", headers: authHeaders() });
+          if (!session.ok) throw new Error("Display preferences unavailable");
+          const csrf = (await session.json()).csrf_token;
+          if (typeof csrf !== "string" || !csrf) throw new Error("Display preferences unavailable");
+          const headers = Object.assign(authHeaders(), { "Content-Type": "application/json", "X-CSRF-Token": csrf });
+          const response = await request("/api/display-preferences", { method: "POST", credentials: "same-origin", cache: "no-store", headers, body: JSON.stringify(Object.assign({}, patch, { expected_epoch: expectedEpoch })) });
+          if (!response.ok) throw new Error("Display preferences unavailable");
+          const value = await response.json();
+          return accept(value);
+        });
+        queue = task.catch(() => {});
+        return task.catch(error => { unavailable(); throw error; }).finally(() => { pending--; window.dispatchEvent(new CustomEvent("hourly:display-pending")); });
+      }
+    };
+    window.addEventListener("hourly:external-privacy-hide", event => {
+      const detail = event.detail || {}, patch = {};
+      if (detail.numbers_hidden === true) {
+        lockNumbers = true; patch.numbers_hidden = true;
+        numberBaseline = current ? current.numbers_revision : Infinity; numberEpoch = epoch;
+      }
+      if (detail.time_hidden === true) {
+        lockTime = true; patch.time_hidden = true;
+        timeBaseline = current ? current.time_revision : Infinity; timeEpoch = epoch;
+      }
+      if (!Object.keys(patch).length) return;
+      // The originating page performs the mutation. A second POST here could
+      // arrive after a subsequent deliberate reveal and hide the value again.
+      shared.applyShared(shared.isNumbersHidden() || lockNumbers, shared.isTimeHidden() || lockTime);
+    });
+    window.addEventListener("pageshow", () => { shared.forceHidden(); refreshPreferences(); });
+    window.addEventListener("visibilitychange", () => { if (!document.hidden) { shared.forceHidden(); refreshPreferences(); } });
+    shared.forceHidden();
+    refreshPreferences();
+    setInterval(refreshPreferences, 1500);
+  }
   applyPrivacy();
   setInterval(refresh, 3000);
 })();

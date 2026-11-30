@@ -4,8 +4,11 @@
   const storageKey = "hourly-rate-theme";
   const privacyKey = "hourly-privacy-hidden";
   const privacyV2Key = "hourly-privacy-v2";
-  let numbersHidden = false;
-  let timeHidden = false;
+  const privacyIntentKey = "hourly-privacy-hide-intent";
+  // No browser, embedded WebKit, or offline page may reveal private values
+  // until this running local service has confirmed the shared preferences.
+  let numbersHidden = true;
+  let timeHidden = true;
   let privacyStorageAvailable = true;
   function parsePrivacy(value) {
     if (typeof value !== "string") return null;
@@ -23,8 +26,7 @@
     const saved = parsePrivacy(raw);
     const legacy = window.localStorage.getItem(privacyKey);
     // A corrupted v2 record must not reveal numbers accidentally.
-    numbersHidden = saved ? saved.numbers : raw !== null || legacy === "1";
-    timeHidden = saved ? saved.time : raw !== null || legacy === "1";
+    // Previously saved reveal choices are intentionally not trusted at boot.
     if (raw === null && legacy === "1") {
       window.localStorage.setItem(privacyV2Key, JSON.stringify({ numbers: true, time: true }));
     }
@@ -68,13 +70,29 @@
     }
     window.dispatchEvent(new CustomEvent("hourly:privacy-change", { detail: { hidden: anyHidden, numbersHidden: numbersHidden, timeHidden: timeHidden } }));
   }
+  function requestPrivacy(patch) {
+    // Hiding is immediate; revealing waits for an authenticated server reply.
+    if (patch.numbers_hidden === true || patch.time_hidden === true) {
+      applyPrivacy(numbersHidden || patch.numbers_hidden === true,
+                   timeHidden || patch.time_hidden === true, false);
+      try { window.localStorage.setItem(privacyIntentKey, JSON.stringify({
+        numbers_hidden: patch.numbers_hidden === true, time_hidden: patch.time_hidden === true,
+        nonce: String(Date.now()) + Math.random()
+      })); } catch (_) { /* Local hide still applies. */ }
+    }
+    if (window.hourlyDisplayPreferences) {
+      window.hourlyDisplayPreferences.update(patch).catch(() => applyPrivacy(true, true, false));
+    }
+  }
   window.hourlyPrivacy = {
     isHidden: () => numbersHidden || timeHidden,
-    setHidden: hidden => applyPrivacy(hidden, hidden, true),
+    setHidden: hidden => requestPrivacy({ numbers_hidden: hidden, time_hidden: hidden }),
     isNumbersHidden: () => numbersHidden,
     isTimeHidden: () => timeHidden,
-    setNumbersHidden: hidden => applyPrivacy(hidden, timeHidden, true),
-    setTimeHidden: hidden => applyPrivacy(numbersHidden, hidden, true),
+    setNumbersHidden: hidden => requestPrivacy({ numbers_hidden: hidden }),
+    setTimeHidden: hidden => requestPrivacy({ time_hidden: hidden }),
+    applyShared: (numbers, time) => applyPrivacy(numbers, time, false),
+    forceHidden: () => applyPrivacy(true, true, false),
     canPersist: () => privacyStorageAvailable,
     fallbackValue: fallbackValue,
   };
@@ -84,18 +102,16 @@
   document.documentElement.dataset.privacyNumbers = numbersHidden ? "hidden" : "shown";
   document.documentElement.dataset.privacyTime = timeHidden ? "hidden" : "shown";
   window.addEventListener("storage", event => {
-    // Clearing storage is not an explicit request to reveal private values.
-    if (event.key === privacyV2Key) {
-      const value = parsePrivacy(event.newValue);
-      if (value) applyPrivacy(value.numbers, value.time, false);
-    } else if (event.key === privacyKey && (event.newValue === "0" || event.newValue === "1")) {
-      // Only listen to the legacy key before a valid v2 preference exists.
-      try {
-        if (!parsePrivacy(window.localStorage.getItem(privacyV2Key))) {
-          applyPrivacy(event.newValue === "1", event.newValue === "1", false);
-        }
-      } catch (_) { /* Keep the last known state if storage is unavailable. */ }
-    }
+    if (event.key !== privacyIntentKey || !event.newValue) return;
+    try {
+      const value = JSON.parse(event.newValue);
+      const patch = {};
+      if (value.numbers_hidden === true) patch.numbers_hidden = true;
+      if (value.time_hidden === true) patch.time_hidden = true;
+      if (!Object.keys(patch).length) return;
+      applyPrivacy(numbersHidden || !!patch.numbers_hidden, timeHidden || !!patch.time_hidden, false);
+      window.dispatchEvent(new CustomEvent("hourly:external-privacy-hide", { detail: patch }));
+    } catch (_) { /* Ignore invalid events. */ }
   });
   const media = window.matchMedia("(prefers-color-scheme: dark)");
   const validPreference = value => ["system", "light", "dark"].includes(value);

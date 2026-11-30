@@ -27,6 +27,19 @@ import Foundation
         precondition(PetTrackingStatus.paused.mood == .rest)
         precondition(PetTrackingStatus.nightPaused.mood == .sleep)
         precondition(DonkeyArtwork.image(.sleep) != nil)
+        precondition(DonkeyPose.forTime(0, mood: .work, reducedMotion: false) == .typingUp)
+        precondition(DonkeyPose.forTime(0.5, mood: .work, reducedMotion: false) == .typingDown)
+        precondition(DonkeyPose.forTime(9, mood: .work, reducedMotion: false) == .lookLeft)
+        precondition(DonkeyPose.forTime(11, mood: .work, reducedMotion: false) == .lookRight)
+        precondition(DonkeyPose.forTime(15, mood: .work, reducedMotion: false) == .worried)
+        precondition(DonkeyPose.forTime(6, mood: .rest, reducedMotion: false) == .coffee)
+        precondition(DonkeyPose.forTime(12, mood: .rest, reducedMotion: false) == .phone)
+        precondition(DonkeyPose.forTime(15, mood: .work, reducedMotion: true) == .typingUp)
+        precondition(DonkeyPose.forTime(12, mood: .rest, reducedMotion: true) == .resting)
+        precondition(DonkeyPose.forTime(12, mood: .sleep, reducedMotion: false) == .sleep)
+        for pose in DonkeyPose.allCases { precondition(DonkeyArtwork.image(pose: pose) != nil) }
+        precondition(DonkeyArtwork.image(pose: .lookLeft)?.tiffRepresentation != DonkeyArtwork.image(pose: .lookRight)?.tiffRepresentation)
+        precondition(DonkeyArtwork.image(pose: .coffee)?.tiffRepresentation != DonkeyArtwork.image(pose: .phone)?.tiffRepresentation)
 
         // Starting tracking is separate from ending a manual pause. A stale
         // or unknown state must never offer an action that changes the timer.
@@ -46,7 +59,9 @@ import Foundation
         model.showNumbers = true
         model.showTime = true
         model.resetPrivacy()
-        precondition(!model.showNumbers && !model.showTime)
+        // Hiding/reopening the pet does not overwrite authenticated shared
+        // display choices; service disconnection explicitly hides in delegate.
+        precondition(model.showNumbers && model.showTime)
 
         let controller = FloatingPetWindowController(model: model)
         precondition(controller.window is NSPanel)

@@ -38,7 +38,8 @@ class PreviousPeriodComparisonTests(unittest.TestCase):
         week = summarize(rows, SETTINGS, "week", current + 900)
         self.assertFalse(week["rate_floor_applied"])
         self.assertFalse(week["period_comparison"]["rate_floor_applied"])
-        self.assertAlmostEqual(week["period_comparison"]["delta_percent"], 100)
+        # Previous week includes five paid days, even though only Friday has work.
+        self.assertAlmostEqual(week["period_comparison"]["delta_percent"], -60)
 
     def test_today_compares_previous_configured_workday_not_nearest_record(self):
         rows = samples("2037-04-10", hours=10) + samples("2037-04-13", hours=8)
@@ -61,15 +62,17 @@ class PreviousPeriodComparisonTests(unittest.TestCase):
         self.assertEqual((comparison["start"], comparison["end_exclusive"]), ("2037-04-06", "2037-04-13"))
         self.assertEqual(comparison["label"], "上周")
         self.assertEqual(comparison["recorded_days"], 3)
-        # Previous period has two weekdays' income over 20 hours, versus one over four.
-        self.assertAlmostEqual(comparison["delta_percent"], 150)
+        # Previous period has five paid weekdays over 20 hours; Monday has one over four.
+        self.assertAlmostEqual(comparison["delta_percent"], 0)
+        self.assertGreater(comparison["unknown_hours"], 0)
 
     def test_month_uses_previous_calendar_month_and_effective_salary(self):
         rows = samples("2037-04-30") + samples("2037-05-04")
         settings = {**SETTINGS, "salary_history": [{"effective_from": "2037-05-01", "annual_salary": 520000}]}
         comparison = summarize(rows, settings, "month", stamp("2037-05-04T18:00"))["period_comparison"]
         self.assertEqual((comparison["start"], comparison["end_exclusive"]), ("2037-04-01", "2037-05-01"))
-        self.assertAlmostEqual(comparison["delta_percent"], 100)
+        # April contains 22 paid weekdays; May has two elapsed paid days at double pay.
+        self.assertAlmostEqual(comparison["delta_percent"], -100 * 9 / 11)
 
     def test_missing_salary_and_no_work_are_not_zero_rates(self):
         rows = samples("2037-04-10") + samples("2037-04-13")
@@ -84,12 +87,12 @@ class PreviousPeriodComparisonTests(unittest.TestCase):
         self.assertEqual(comparison["rate_status"], "no_work")
         self.assertIsNone(comparison["actual_rate"])
 
-    def test_zero_previous_rate_does_not_divide_by_zero(self):
+    def test_weekend_hours_include_fixed_salary_for_unknown_weekdays(self):
         rows = samples("2037-04-11", hours=4) + samples("2037-04-13", hours=4)
         comparison = summarize(rows, SETTINGS, "week", stamp("2037-04-13T15:00"))["period_comparison"]
         self.assertEqual(comparison["rate_status"], "ready")
-        self.assertEqual(comparison["actual_rate"], 0)
-        self.assertIsNone(comparison["delta_percent"])
+        self.assertGreater(comparison["actual_rate"], 0)
+        self.assertAlmostEqual(comparison["delta_percent"], -80)
 
     def test_no_comparison_for_unrequested_ranges(self):
         for period in ("quarter", "half", "year", "rolling_year"):
@@ -108,8 +111,8 @@ class PreviousPeriodComparisonTests(unittest.TestCase):
         rows += samples("2037-03-09", hours=4)
         comparison = summarize(rows, SETTINGS, "week", stamp("2037-03-09T15:00"))["period_comparison"]
         self.assertEqual((comparison["start"], comparison["end_exclusive"]), ("2037-03-02", "2037-03-09"))
-        # Previous Friday's daily salary over 12 hours vs Monday's over 4.
-        self.assertAlmostEqual(comparison["delta_percent"], 200)
+        # Five previous paid days over 12 hours vs Monday's daily salary over 4.
+        self.assertAlmostEqual(comparison["delta_percent"], -40)
 
     def test_previous_workday_crossing_year_uses_that_years_workday_count(self):
         rows = samples("2036-12-31") + samples("2037-01-02")

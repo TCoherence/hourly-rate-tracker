@@ -44,12 +44,77 @@
     });
   }
   function trendHasRecord(day) {
-    return day.status !== "future" && (day.status !== "unknown" || !!day.manual_kind || Number(day.sleep_estimated_hours) > 0);
+    return day.status !== "future" && (day.work_time_status === "paused" || day.status !== "unknown" || !!day.manual_kind || Number(day.sleep_estimated_hours) > 0);
+  }
+  // Unknown time contributes no recorded work; the zero on the chart is an
+  // estimate, not a confirmation that no work occurred.
+  function trendUnknownEstimate(day) {
+    return day.status === "unknown" && day.work_time_status !== "paused" && !day.manual_kind && !(Number(day.sleep_estimated_hours) > 0);
+  }
+  function trendIncompleteEstimate(day) {
+    return day.status !== "future" && (trendUnknownEstimate(day) || Number(day.unknown_hours) > 0);
+  }
+  function heatmapStatus(day) {
+    if (day.status === "future") return "future";
+    if (day.status === "unknown" && day.work_time_status !== "paused") return "unknown";
+    return "known";
   }
   function trendValue(day, field) {
     const value = day[field];
+    if (field === "work_hours" && trendUnknownEstimate(day)) return 0;
+    if (field === "actual_rate" && day.work_hours !== undefined && Number(day.work_hours) === 0 && !(Number(day.paid_leave_hours) > 0)) return null;
     const paidHolidayRate = field === "actual_rate" && day.status !== "future" && day.day_kind === "paid_holiday" && day.rate_status === "ready";
     return (trendHasRecord(day) || paidHolidayRate) && value !== null && value !== undefined && Number.isFinite(Number(value)) ? Number(value) : null;
+  }
+  function trendSegments(days, values) {
+    const segments = [];
+    for (let index = 1; index < values.length; index++) {
+      if (values[index - 1] === null || values[index] === null) continue;
+      segments.push({ from: index - 1, to: index, estimated: trendUnknownEstimate(days[index - 1]) || trendUnknownEstimate(days[index]) });
+    }
+    return segments;
+  }
+  function trendEstimateLabel(day, hidden, field) {
+    if (!trendIncompleteEstimate(day)) return "";
+    if (field === "actual_rate") return "时薪含未知时段，为估算";
+    if (trendUnknownEstimate(day)) return hidden ? "未知 · 按隐藏工时估算，尚未确认是否工作" : "未知 · 按 0 小时估算，尚未确认是否工作";
+    return "已记录工时；含未知时段";
+  }
+  function trendUnknownDetail(day, timeHidden, translate) {
+    if (!trendIncompleteEstimate(day)) return "";
+    const hours = Number(day.unknown_hours);
+    if (timeHidden || !Number.isFinite(hours) || hours <= 0) return translate("含未知时段");
+    if (hours * 60 < 1) return translate("另有不足 1 分钟未知");
+    const mins = Math.round(hours * 60);
+    const value = mins < 60 ? mins + translate(" 分钟") : Math.floor(mins / 60) + translate(" 小时") + (mins % 60 ? " " + mins % 60 + translate(" 分钟") : "");
+    return translate("另有未知时长 ") + value;
+  }
+  function trendPointTitle(day, value, field, hidden, currency, translate, formatNumber, formatMoney, masked, timeHidden) {
+    let label = hidden ? masked : field === "work_hours" ? formatNumber(value, 2) + translate(" 小时") : formatMoney(value) + " " + currency + translate("/小时");
+    const estimate = trendEstimateLabel(day, timeHidden === undefined ? hidden : timeHidden, field);
+    if (estimate) label += " · " + translate(estimate);
+    const unknown = trendUnknownDetail(day, timeHidden === undefined ? hidden : timeHidden, translate);
+    if (unknown) label += " · " + unknown;
+    if (day.work_time_status === "paused") label += " · " + translate("暂停期间不计入工时");
+    return day.date + " · " + label;
+  }
+  // Build real SVG children through the same helper used by the chart. This
+  // keeps missing values as gaps and estimates visually distinct in both axes.
+  function appendTrendSeries(svg, days, values, className, x, y, create, titleForPoint) {
+    trendSegments(days, values).forEach(function (segment) {
+      const path = "M " + x(segment.from) + " " + y(values[segment.from]) + " L " + x(segment.to) + " " + y(values[segment.to]);
+      svg.append(create("path", { d: path, class: "trend-line " + className + (segment.estimated ? " trend-estimated-line" : "") }));
+    });
+    values.forEach(function (value, index) {
+      if (value === null) return;
+      const estimated = trendUnknownEstimate(days[index]);
+      const partial = !estimated && trendIncompleteEstimate(days[index]);
+      const radius = days.length > 90 ? (estimated ? 3 : 2) : (estimated ? 4 : 3);
+      if (partial) svg.append(create("circle", { cx: x(index), cy: y(value), r: radius + 3, class: "trend-partial-marker " + className, "aria-hidden": "true" }));
+      const dot = create("circle", { cx: x(index), cy: y(value), r: radius, class: "trend-point " + className + (estimated ? " trend-estimated-point" : "") });
+      dot.append(create("title", {}, titleForPoint(days[index], value)));
+      svg.append(dot);
+    });
   }
   function captureSettingsDraft(form, salaryHistory) {
     const draft = {};
@@ -69,8 +134,31 @@
     if (timeHidden) ["theoretical_daily_hours", "night_pause_start", "night_pause_end", "screen_alert_hours"].forEach(function (key) { baseline[key] = previous[key]; });
     return baseline;
   }
+  // Keep the web character's expression aligned with PetTrackingStatus.mood
+  // in the native app, including precedence when multiple flags are set.
+  function trackingMood(collector, tracking, ready) {
+    if (!ready || !collector) return "neutral";
+    if (collector.manual_paused) return "rest";
+    if (!tracking) return "neutral";
+    if (collector.night_paused) return "sleep";
+    return collector.state === "connected" ? "work" : "neutral";
+  }
+  function unknownCorrectionLabel(interval) {
+    if (!interval || interval.source !== "unknown_correction") return null;
+    if (interval.state === "connected") return "未知时段 · 确认为工作";
+    if (interval.state === "disconnected") return "未知时段 · 确认为非工作";
+    return null;
+  }
+  function nightPauseUnknownLabel(interval) {
+    if (!interval || interval.state !== "unknown" || interval.pause_rule !== "night") return null;
+    if (["vpn", "sleep_unknown"].includes(interval.source)) return "夜间暂停 · 未计入工时";
+    return null;
+  }
+  function timezoneHasUnknownCorrections(dashboard) {
+    return !!dashboard && Number.isSafeInteger(dashboard.unknown_correction_count) && dashboard.unknown_correction_count > 0;
+  }
   if (typeof module === "object" && module.exports) {
-    module.exports = { captureSettingsDraft: captureSettingsDraft, savedSettingsBaseline: savedSettingsBaseline, supportedSettingsProvider: supportedSettingsProvider, supportsHolidayCalendar: supportsHolidayCalendar, configureHolidayControls: configureHolidayControls, addHolidaySettings: addHolidaySettings, holidayOverride: holidayOverride, holidayMonthDays: holidayMonthDays, trendValue: trendValue };
+    module.exports = { captureSettingsDraft: captureSettingsDraft, savedSettingsBaseline: savedSettingsBaseline, supportedSettingsProvider: supportedSettingsProvider, supportsHolidayCalendar: supportsHolidayCalendar, configureHolidayControls: configureHolidayControls, addHolidaySettings: addHolidaySettings, holidayOverride: holidayOverride, holidayMonthDays: holidayMonthDays, heatmapStatus: heatmapStatus, trendValue: trendValue, trendUnknownEstimate: trendUnknownEstimate, trendIncompleteEstimate: trendIncompleteEstimate, trendSegments: trendSegments, trendEstimateLabel: trendEstimateLabel, trendUnknownDetail: trendUnknownDetail, trendPointTitle: trendPointTitle, appendTrendSeries: appendTrendSeries, trackingMood: trackingMood, unknownCorrectionLabel: unknownCorrectionLabel, nightPauseUnknownLabel: nightPauseUnknownLabel, timezoneHasUnknownCorrections: timezoneHasUnknownCorrections };
     return;
   }
   const $ = function (id) { return document.getElementById(id); };
@@ -85,6 +173,24 @@
     "含带薪假折算工时":"Includes credited paid-leave hours", "带薪假日；实际工时记录未知":"Paid holiday; actual work time is unknown",
     "带薪假先计已记录工时，不足标准工时的部分再补足；记录不完整时补足可能偏多。":"On paid holidays, recorded work is counted first and paid leave fills the remainder up to standard hours. Missing records can overstate the credit.",
     "当前生效年薪 ÷ 本年付薪日标准工时":"Current annual salary ÷ standard hours on paid days this year",
+    "未知记录按 0 小时估算；空心点和虚线表示估算，不代表已确认未工作。时薪无可计算工时时留空。":"Unknown work time is estimated as zero; hollow points and dashed lines mark estimates, not confirmed non-work. Rates are blank when hours cannot be calculated.",
+    "未知记录按估算处理；空心点和虚线表示估算，不代表已确认未工作。":"Unknown work time is estimated; hollow points and dashed lines mark estimates, not confirmed non-work.",
+    "，上图为每日工作小时，下图为实际时薪。空心点和虚线表示含未知工时的估算；无可计算时薪处断线。":"; the upper chart shows daily work hours and the lower chart shows effective hourly rate. Hollow points and dashed lines indicate estimates that include unknown work; rates are omitted where they cannot be calculated.",
+    "未知 · 按 0 小时估算，尚未确认是否工作":"Unknown · estimated as 0 hours, not confirmed non-work",
+    "未知 · 按隐藏工时估算，尚未确认是否工作":"Unknown · estimated hours are hidden, not confirmed non-work",
+    "已记录工时；可能存在缺失":"Recorded work hours; some time may be missing",
+    "已记录工时；含未知时段":"Recorded work hours; includes unknown time",
+    "时薪含未知时段，为估算":"Hourly rate includes unknown time and is an estimate",
+    "含未知时段":"Includes unknown time", "另有不足 1 分钟未知":"Less than 1 minute remains unknown",
+    "夜间暂停 · VPN 状态未知":"Night pause · VPN status unknown", "夜间暂停 · 睡眠时段状态未知":"Night pause · sleep-period status unknown",
+    "另有未知时长 ":"Additional unknown time: ", "暂停期间不计入工时":"Paused time does not count as work",
+    " · 暂停期间不计入工时":" · Paused time does not count as work",
+    "实心点表示已记录工时；外圈表示另有未知时段，空心点和虚线表示完全未知。时薪无可计算工时时留空。":"Solid points show recorded work; an outer ring marks additional unknown time, and hollow points and dashed lines indicate fully unknown days. Rates are blank when hours cannot be calculated.",
+    "实心点表示已记录工时；外圈表示另有未知时段，空心点和虚线表示完全未知。":"Solid points show recorded work; an outer ring marks additional unknown time, and hollow points and dashed lines indicate fully unknown days.",
+    "，上图为每日工作小时，下图为实际时薪。外圈表示另有未知时段，空心点和虚线表示完全未知；无可计算时薪处断线。":"; the upper chart shows daily work hours and the lower chart shows effective hourly rate. Outer rings indicate additional unknown time, hollow points and dashed lines indicate fully unknown days, and rates are omitted where they cannot be calculated.",
+    "；上期含未知工时，时薪为估算":"; previous period includes unknown work time, so its rate is an estimate",
+    "未知工时按 0 小时估算；历史工作日按固定日薪计收入，缺失记录可能抬高时薪。":"Unknown work time is estimated as zero; past workdays receive fixed daily pay. Missing records can overstate the hourly rate.",
+    "存在未知工时，时薪为估算，可能偏高。":"Unknown work time makes the hourly rate an estimate that may be overstated.",
     "元旦":"New Year's Day", "马丁·路德·金纪念日":"Martin Luther King Jr. Day", "华盛顿诞辰":"Washington's Birthday",
     "阵亡将士纪念日":"Memorial Day", "六月节":"Juneteenth", "独立日":"Independence Day", "劳动节":"Labor Day",
     "哥伦布日":"Columbus Day", "退伍军人节":"Veterans Day", "感恩节":"Thanksgiving", "圣诞节":"Christmas Day"
@@ -151,6 +257,102 @@
     if (typeof session.csrf_token !== "string" || !session.csrf_token) throw new Error(t("本机连接信息不完整，请稍后重试。"));
     return session.csrf_token;
   }
+  // Display state is shared by all authorized local surfaces, but is kept
+  // separate from work settings and never updates the work database.
+  let displayCurrent = null, displayEpoch = null, displayRevision = -1;
+  let displayAvailable = false, displayPolling = false, displayPending = 0;
+  let displayQueue = Promise.resolve();
+  let pendingNumberHides = 0, pendingTimeHides = 0;
+  let externalNumberHold = false, externalTimeHold = false;
+  let externalNumberBaseline = Infinity, externalTimeBaseline = Infinity;
+  let externalNumberEpoch = null, externalTimeEpoch = null;
+  const retiredDisplayEpochs = new Set();
+  async function displayFetch(path, options) {
+    const controller = new AbortController();
+    const timeout = setTimeout(function () { controller.abort(); }, 1200);
+    try { return await fetch(path, Object.assign({}, options, { signal: controller.signal })); }
+    finally { clearTimeout(timeout); }
+  }
+  function acceptDisplayPreferences(value) {
+    if (!value || typeof value.numbers_hidden !== "boolean" || typeof value.time_hidden !== "boolean" ||
+        !["system", "zh", "en"].includes(value.language) || typeof value.language_initialized !== "boolean" ||
+        !Number.isSafeInteger(value.revision) || value.revision < 0 ||
+        !Number.isSafeInteger(value.numbers_revision) || value.numbers_revision < 0 ||
+        !Number.isSafeInteger(value.time_revision) || value.time_revision < 0 || typeof value.epoch !== "string" || !/^[a-f0-9]{32}$/.test(value.epoch)) {
+      throw new Error("Invalid display preferences");
+    }
+    if (displayEpoch !== value.epoch) {
+      if (retiredDisplayEpochs.has(value.epoch)) return displayCurrent;
+      if (displayEpoch) retiredDisplayEpochs.add(displayEpoch);
+      // Never carry a reveal choice into a restarted local service.
+      window.hourlyPrivacy.forceHidden();
+      displayEpoch = value.epoch; displayRevision = -1;
+    }
+    if (value.revision < displayRevision) return displayCurrent;
+    displayRevision = value.revision; displayCurrent = value; displayAvailable = true;
+    if (value.numbers_hidden && externalNumberHold &&
+        ((externalNumberEpoch && value.epoch !== externalNumberEpoch) || value.numbers_revision > externalNumberBaseline)) externalNumberHold = false;
+    if (value.time_hidden && externalTimeHold &&
+        ((externalTimeEpoch && value.epoch !== externalTimeEpoch) || value.time_revision > externalTimeBaseline)) externalTimeHold = false;
+    const numbers = value.numbers_hidden || pendingNumberHides > 0 || externalNumberHold;
+    const time = value.time_hidden || pendingTimeHides > 0 || externalTimeHold;
+    if (hideNumbers() !== numbers || hideTime() !== time) window.hourlyPrivacy.applyShared(numbers, time);
+    window.dispatchEvent(new CustomEvent("hourly:display-preferences", { detail: value }));
+    return value;
+  }
+  function displayUnavailable() {
+    displayAvailable = false;
+    window.hourlyPrivacy.forceHidden();
+    window.dispatchEvent(new CustomEvent("hourly:display-pending"));
+  }
+  async function refreshDisplayPreferences() {
+    if (displayPolling || displayPending) return;
+    displayPolling = true;
+    try {
+      const response = await displayFetch("/api/display-preferences", { credentials: "same-origin", cache: "no-store", headers: authHeaders() });
+      if (!response.ok) throw new Error("Display preferences unavailable");
+      // A mutation queued after this read began is authoritative instead.
+      const value = await response.json();
+      if (!displayPending) acceptDisplayPreferences(value);
+    } catch (_) { displayUnavailable(); }
+    finally { displayPolling = false; }
+  }
+  window.hourlyDisplayPreferences = {
+    current: () => displayAvailable ? displayCurrent : null,
+    update: function (patch) {
+      if (!displayAvailable || !displayCurrent) return Promise.reject(new Error("Display preferences unavailable"));
+      const payload = Object.assign({}, patch, { expected_epoch: displayCurrent.epoch });
+      if (patch.numbers_hidden === false) { externalNumberHold = false; payload.expected_numbers_revision = displayCurrent.numbers_revision; }
+      if (patch.time_hidden === false) { externalTimeHold = false; payload.expected_time_revision = displayCurrent.time_revision; }
+      if (patch.numbers_hidden === true) pendingNumberHides++;
+      if (patch.time_hidden === true) pendingTimeHides++;
+      displayPending++;
+      window.dispatchEvent(new CustomEvent("hourly:display-pending"));
+      const task = displayQueue.then(async function () {
+        const session = await displayFetch("/api/session", { credentials: "same-origin", cache: "no-store", headers: authHeaders() });
+        if (!session.ok) throw new Error("Display preferences unavailable");
+        const csrf = (await session.json()).csrf_token;
+        if (typeof csrf !== "string" || !csrf) throw new Error("Display preferences unavailable");
+        const response = await displayFetch("/api/display-preferences", { method: "POST", credentials: "same-origin", cache: "no-store", headers: authHeaders({ "Content-Type": "application/json", "X-CSRF-Token": csrf }), body: JSON.stringify(payload) });
+        if (!response.ok) throw new Error("Display preferences unavailable");
+        return acceptDisplayPreferences(await response.json());
+      });
+      displayQueue = task.catch(function () {});
+      return task.catch(function (error) {
+        if (patch.numbers_hidden === true) { externalNumberHold = true; externalNumberBaseline = payload.expected_numbers_revision ?? (displayCurrent ? displayCurrent.numbers_revision : Infinity); externalNumberEpoch = payload.expected_epoch; }
+        if (patch.time_hidden === true) { externalTimeHold = true; externalTimeBaseline = payload.expected_time_revision ?? (displayCurrent ? displayCurrent.time_revision : Infinity); externalTimeEpoch = payload.expected_epoch; }
+        displayUnavailable(); throw error;
+      }).finally(function () {
+        if (patch.numbers_hidden === true) pendingNumberHides--;
+        if (patch.time_hidden === true) pendingTimeHides--;
+        displayPending--; window.dispatchEvent(new CustomEvent("hourly:display-pending"));
+      });
+    },
+  };
+  window.addEventListener("hourly:external-privacy-hide", function (event) {
+    if (event.detail.numbers_hidden) { externalNumberHold = true; externalNumberBaseline = displayCurrent ? displayCurrent.numbers_revision : Infinity; externalNumberEpoch = displayEpoch; }
+    if (event.detail.time_hidden) { externalTimeHold = true; externalTimeBaseline = displayCurrent ? displayCurrent.time_revision : Infinity; externalTimeEpoch = displayEpoch; }
+  });
   let vpnDetectionStatus = "idle";
   let vpnVerification = { service_id: "", verified: false, verified_states: [] };
   let verificationBusy = false;
@@ -179,8 +381,8 @@
   let screenAlertRenderKey = "";
   let toastTimer;
   const isPrivate = function () { return !!(window.hourlyPrivacy && window.hourlyPrivacy.isHidden()); };
-  const hideNumbers = function () { return !!(window.hourlyPrivacy && window.hourlyPrivacy.isNumbersHidden()); };
-  const hideTime = function () { return !!(window.hourlyPrivacy && window.hourlyPrivacy.isTimeHidden()); };
+  const hideNumbers = function () { return !window.hourlyPrivacy || window.hourlyPrivacy.isNumbersHidden(); };
+  const hideTime = function () { return !window.hourlyPrivacy || window.hourlyPrivacy.isTimeHidden(); };
   const MASKED = "***";
   const labels = { connected: "公司 VPN 已连接", disconnected: "公司 VPN 已断开", unknown: "连接状态未知", disabled: "尚未启用采集" };
   const money = function (value) { return value === null || value === undefined || !Number.isFinite(Number(value)) ? "—" : Number(value).toLocaleString(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
@@ -289,7 +491,8 @@
     if ($("tracking-control-title").textContent !== state) $("tracking-control-title").textContent = state;
     if ($("tracking-control-hint").textContent !== hint) $("tracking-control-hint").textContent = hint;
     const donkey = $("work-donkey");
-    const mood = state === t("正在记录工时") ? "work" : (state === t("已手动暂停") || state === t("夜间自动暂停中")) ? "rest" : "neutral";
+    const ready = !authBlocked && !manualPauseStateUnknown && !dashboardUnavailable && mode !== "demo" && !!data && data.mode === mode;
+    const mood = trackingMood(collector, tracking, ready);
     donkey.dataset.mood = mood;
     donkey.dataset.active = mood === "work" ? "true" : "false";
   }
@@ -412,7 +615,7 @@
         range = comparison.start === end ? comparison.start : comparison.start + " — " + end;
       }
     }
-    const timeframe = t("本期截至现在 · ") + label + "：" + range + t("（完整周期）");
+    const timeframe = t("本期截至现在 · ") + label + "：" + range + t("（完整周期）") + (Number(comparison.unknown_hours) > 0 ? t("；上期含未知工时，时薪为估算") : "");
     if (hideNumbers()) {
       setText(changeNode, MASKED);
       setText(priorNode, label + t("时薪：") + MASKED);
@@ -481,8 +684,8 @@
     const estimatedHours = Number(s.estimated_hours || 0);
     const sleepEstimatedHours = Number(s.sleep_estimated_hours || 0);
     $("actual-source").textContent = manualDays > 0 ? t("含手动记录") : sleepEstimatedHours > 0 ? t("含睡眠估算") : t("VPN 口径");
-    $("actual-estimate-note").textContent = isPrivate() ? t("具体数字已隐藏；记录与计算不受影响。") : (s.rate_floor_applied ? t("工时不足 1 小时，时薪按 1 小时估算；真实工时保持不变。") : "") + t("按整日收入估算，今日随工时更新，缺失记录可能偏高。") + (creditedLeave > 0 ? " " + t("含带薪假折算工时") + " " + number(creditedLeave, 2) + t(" 小时") + "。" : "") + (hasPaidHoliday ? " " + t("带薪假先计已记录工时，不足标准工时的部分再补足；记录不完整时补足可能偏多。") : "") + (manualDays > 0 ? t(" 含 ") + number(manualDays, 0) + t(" 天手动记录") + (estimatedHours > 0 ? t("，其中 ") + number(estimatedHours) + t(" 小时为人工估算") : "") + "。" : "") + (sleepEstimatedHours > 0 ? t(" 含睡眠估算 ") + number(sleepEstimatedHours, 2) + t(" 小时。") : "");
-    $("actual-estimate-note").hidden = Number(s.work_hours) <= 0 && manualDays <= 0 && creditedLeave <= 0 && !hasPaidHoliday;
+    $("actual-estimate-note").textContent = isPrivate() ? t("具体数字已隐藏；记录与计算不受影响。") + (Number(s.unknown_hours) > 0 ? " " + t("存在未知工时，时薪为估算，可能偏高。") : "") : (s.rate_floor_applied ? t("工时不足 1 小时，时薪按 1 小时估算；真实工时保持不变。") : "") + t("未知工时按 0 小时估算；历史工作日按固定日薪计收入，缺失记录可能抬高时薪。") + (creditedLeave > 0 ? " " + t("含带薪假折算工时") + " " + number(creditedLeave, 2) + t(" 小时") + "。" : "") + (hasPaidHoliday ? " " + t("带薪假先计已记录工时，不足标准工时的部分再补足；记录不完整时补足可能偏多。") : "") + (manualDays > 0 ? t(" 含 ") + number(manualDays, 0) + t(" 天手动记录") + (estimatedHours > 0 ? t("，其中 ") + number(estimatedHours) + t(" 小时为人工估算") : "") + "。" : "") + (sleepEstimatedHours > 0 ? t(" 含睡眠估算 ") + number(sleepEstimatedHours, 2) + t(" 小时。") : "");
+    $("actual-estimate-note").hidden = false;
     $("theory-note").textContent = t("当前生效年薪 ÷ 本年付薪日标准工时");
     renderPeriodComparison(s, currency);
     renderNotice();
@@ -499,9 +702,10 @@
   function dayDescription(day) {
     const date = day.date.replaceAll("-", "/");
     if (day.status === "future") return date + t(" · 尚未发生");
+    if (day.work_time_status === "paused") return date + (day.day_kind === "paid_holiday" ? " · " + t("带薪假日") : "") + t(" · 暂停期间不计入工时") + " · " + (hideTime() ? MASKED : duration(0)) + (day.day_kind === "paid_holiday" ? t(" · 实际时薪 ") + (hideNumbers() ? MASKED : money(day.actual_rate)) + " " + data.settings.currency + t("/小时") : "");
     if (day.status === "unknown" && !day.manual_kind && !(Number(day.sleep_estimated_hours) > 0)) {
       if (day.day_kind === "paid_holiday") return date + " · " + t("带薪假日；实际工时记录未知") + t(" · 实际时薪 ") + (hideNumbers() ? MASKED : money(day.actual_rate)) + " " + data.settings.currency + t("/小时");
-      return date + t(" · 缺少记录，无法判断是否工作");
+      return date + t(" · 缺少记录，无法判断是否工作") + " · " + t(hideTime() ? "未知 · 按隐藏工时估算，尚未确认是否工作" : "未知 · 按 0 小时估算，尚未确认是否工作");
     }
     const currency = data.settings.currency;
     const source = day.source === "manual_estimate" ? t("手动估算工时") : day.source === "manual" ? t("工时（含手动记录）") : Number(day.sleep_estimated_hours) > 0 ? t("合计工时") : t("VPN 工时");
@@ -588,7 +792,7 @@
       : cropped ? t("纵轴已聚焦数值范围，部分起点不为 0；请结合刻度判断变化。") : t("纵轴按记录自动调整，保留真实零值。");
     if (isPrivate()) $("trend-scale-note").textContent = t("所选数值已隐藏，曲线仍显示变化趋势。");
     svg.setAttribute("viewBox", "0 0 " + width + " " + height);
-    svg.append(svgElement("desc", { id: "trend-chart-description" }, t("所选时段 ") + trendDays[0].date + t(" 至 ") + trendDays[trendDays.length - 1].date + t("，上图为每日工作小时，下图为实际时薪。缺少记录处断线。") + (isPrivate() ? t("所选数值已隐藏。") : t("使用下方日期滑块查看准确数值。"))));
+    svg.append(svgElement("desc", { id: "trend-chart-description" }, t("所选时段 ") + trendDays[0].date + t(" 至 ") + trendDays[trendDays.length - 1].date + t("，上图为每日工作小时，下图为实际时薪。外圈表示另有未知时段，空心点和虚线表示完全未知；无可计算时薪处断线。") + (isPrivate() ? t("所选数值已隐藏。") : t("使用下方日期滑块查看准确数值。"))));
     series.forEach(function (item) {
       const seriesHidden = item.className === "trend-work" ? hideTime() : hideNumbers();
       const y = function (value) { return item.bottom - (value - item.scale.min) / (item.scale.max - item.scale.min) * (item.bottom - item.top); };
@@ -599,19 +803,8 @@
         svg.append(svgElement("line", { x1: left, x2: right, y1: ordinate, y2: ordinate, class: "trend-grid" }));
         if (!seriesHidden) svg.append(svgElement("text", { x: left - 10, y: ordinate + 3, "text-anchor": "end", class: "trend-axis " + (item.className === "trend-work" ? "trend-axis-hours" : "trend-axis-rate") }, compactAxis(value)));
       });
-      let path = "";
-      let previous = false;
-      item.values.forEach(function (value, index) {
-        if (value === null) { previous = false; return; }
-        path += (previous ? " L " : " M ") + x(index) + " " + y(value);
-        previous = true;
-      });
-      svg.append(svgElement("path", { d: path, class: "trend-line " + item.className }));
-      item.values.forEach(function (value, index) {
-        if (value === null) return;
-        const dot = svgElement("circle", { cx: x(index), cy: y(value), r: trendDays.length > 90 ? 2 : 3, class: "trend-point " + item.className });
-        dot.append(svgElement("title", {}, trendDays[index].date + " · " + (seriesHidden ? MASKED : item.className === "trend-work" ? number(value, 2) + t(" 小时") : money(value) + " " + currency + t("/小时"))));
-        svg.append(dot);
+      appendTrendSeries(svg, trendDays, item.values, item.className, x, y, svgElement, function (day, value) {
+        return trendPointTitle(day, value, item.className === "trend-pay" ? "actual_rate" : "work_hours", seriesHidden, currency, t, number, money, MASKED, hideTime());
       });
       if (item.values.every(function (value) { return value === null; })) {
         svg.append(svgElement("text", { x: (left + right) / 2, y: (item.top + item.bottom) / 2, "text-anchor": "middle", class: "trend-no-values" }, item.className === "trend-work" ? t("暂无工时记录") : t("暂无可计算的时薪")));
@@ -650,10 +843,17 @@
     $("trend-selected-date").textContent = day.date.replaceAll("-", "/");
     $("trend-hours").textContent = hideTime() ? MASKED : hours === null ? t("未知") : hours > 0 && hours < 0.1 ? duration(hours) : number(hours, 2) + t(" 小时");
     $("trend-rate").textContent = hideNumbers() ? MASKED : rate === null ? "—" : money(rate) + " " + data.settings.currency + t("/小时");
-    slider.setAttribute("aria-valuetext", day.date + t("，工时 ") + $("trend-hours").textContent + t("，实际时薪 ") + $("trend-rate").textContent);
+    const unknownDetail = trendUnknownDetail(day, hideTime(), t);
+    slider.setAttribute("aria-valuetext", day.date + t("，工时 ") + $("trend-hours").textContent + t("，实际时薪 ") + $("trend-rate").textContent + (unknownDetail ? "，" + unknownDetail : "") + (day.work_time_status === "paused" ? "，" + t("暂停期间不计入工时") : ""));
     const notes = [];
     if (day.day_kind === "paid_holiday") notes.push(t("带薪假日"));
-    if (hours === null) notes.push(t("缺少记录，不按零工时处理"));
+    if (day.status === "future") notes.push(t("尚未发生"));
+    else if (day.work_time_status === "paused") { notes.push(t("暂停期间不计入工时")); if (rate === null) notes.push(t("暂不计算时薪")); }
+    else if (trendUnknownEstimate(day)) {
+      notes.push(t(hideTime() ? "未知 · 按隐藏工时估算，尚未确认是否工作" : "未知 · 按 0 小时估算，尚未确认是否工作"));
+      if (unknownDetail) notes.push(unknownDetail);
+      if (rate === null) notes.push(t("暂不计算时薪"));
+    } else if (hours === null) notes.push(t("缺少记录，不按零工时处理"));
     else {
       if (day.manual_kind === "daily_total") notes.push(t("手动估算的每日总工时"));
       else if (day.manual_kind === "intervals_override") notes.push(t("按手动修正的时段计算，原始 VPN 记录保留"));
@@ -661,7 +861,8 @@
       else if (Number(day.sleep_estimated_hours) <= 0) notes.push(t("来自 VPN 连接记录"));
       if (Number(day.sleep_estimated_hours) > 0) notes.push(hideTime() ? t("含睡眠估算") : t("含睡眠估算 ") + number(day.sleep_estimated_hours, 2) + t(" 小时"));
       if (day.partial_day && day.date !== data.summary.end.slice(0, 10)) notes.push(t("仅统计所选范围内的时段"));
-      if (day.status === "partial" && day.manual_kind !== "daily_total") notes.push(t("当天记录不完整"));
+      if (trendIncompleteEstimate(day)) notes.push(unknownDetail || t("已记录工时；含未知时段"));
+      else if (day.status === "partial" && day.manual_kind !== "daily_total") notes.push(t("已记录工时；可能存在缺失"));
       if (rate === null) notes.push(day.rate_status === "missing_salary" ? t("缺少当天薪资，暂不计算时薪") : hideTime() ? t("暂不计算时薪") : t("零工时，暂不计算时薪"));
       if (day.rate_floor_applied && !hideTime()) notes.push(t("工时不足 1 小时，时薪按 1 小时估算"));
       if (day.date === data.summary.end.slice(0, 10)) notes.push(t("今日截至现在"));
@@ -674,7 +875,10 @@
     guide.append(svgElement("line", { x1: selectedX, x2: selectedX, y1: 27, y2: 293, class: "trend-guide" }));
     trendPlot.series.forEach(function (item) {
       const value = item.values[index];
-      if (value !== null) guide.append(svgElement("circle", { cx: selectedX, cy: item.y(value), r: 5, class: "trend-selected-point " + item.className }));
+      if (value !== null) {
+        if (trendIncompleteEstimate(day) && !trendUnknownEstimate(day)) guide.append(svgElement("circle", { cx: selectedX, cy: item.y(value), r: 8, class: "trend-partial-marker " + item.className }));
+        guide.append(svgElement("circle", { cx: selectedX, cy: item.y(value), r: 5, class: "trend-selected-point " + item.className + (trendUnknownEstimate(day) ? " trend-selected-estimated" : "") }));
+      }
     });
   }
   function selectTrendPointer(event) {
@@ -733,7 +937,7 @@
       const button = element("button", "day-cell");
       button.type = "button";
       button.dataset.date = day.date;
-      if (day.status === "unknown" || day.status === "future") button.classList.add(day.status);
+      if (heatmapStatus(day) !== "known") button.classList.add(heatmapStatus(day));
       else { button.classList.add("level-" + level(day.work_hours)); if (day.status === "partial") button.classList.add("partial"); }
       button.classList.toggle("selected", selectedDate === day.date);
       const isToday = day.date === data.summary.end.slice(0, 10);
@@ -791,12 +995,13 @@
       container.append(empty); return;
     }
     recent.forEach(function (interval) {
-      const row = element("div", "timeline-entry " + interval.state + (interval.source === "manual" || interval.source === "manual_override" ? " manual-source" : interval.source === "sleep_estimate" ? " sleep-estimate-source" : ""));
+      const row = element("div", "timeline-entry " + (nightPauseUnknownLabel(interval) ? "paused" : interval.state) + (interval.source === "manual" || interval.source === "manual_override" || interval.source === "unknown_correction" ? " manual-source" : interval.source === "sleep_estimate" ? " sleep-estimate-source" : ""));
       const date = element("span", "timeline-date", formatDay(interval.start));
       const marker = element("span", "timeline-marker"); marker.setAttribute("aria-hidden", "true");
       const detail = element("div", "timeline-detail");
       const sourceLabels = { manual: t("手动记录的工作时段"), manual_paused: t("手动暂停 · 未计入工时"), night_paused: t("夜间暂停 · 未计入工时"), sleep_estimate: t("睡眠期间估算工时"), sleep_paused: t("系统睡眠 · 已暂停计时"), sleep_unknown: t("系统睡眠 · 无法估算工时") };
-      const title = interval.source === "manual_override" ? (interval.state === "connected" ? t("手动修正 · 已计入") : t("手动修正 · 未计入")) : sourceLabels[interval.source] || t(labels[interval.state] || "未知时段");
+      const unknownCorrection = unknownCorrectionLabel(interval);
+      const title = unknownCorrection ? t(unknownCorrection) : interval.source === "manual_override" ? (interval.state === "connected" ? t("手动修正 · 已计入") : t("手动修正 · 未计入")) : nightPauseUnknownLabel(interval) ? t(nightPauseUnknownLabel(interval)) : sourceLabels[interval.source] || t(labels[interval.state] || "未知时段");
       detail.append(element("div", "timeline-title", title));
       const spansDay = formatDay(interval.start) !== formatDay(interval.end);
       detail.append(element("div", "timeline-time", hideTime() ? MASKED : formatTime(interval.start) + " — " + formatTime(interval.end, spansDay)));
@@ -985,6 +1190,7 @@
     if (!data || data.mode !== mode) { toast(t("本机数据尚未加载，请稍后重试。")); return; }
     updateBrowserAuthStatus();
     const form = $("settings-form"); const settings = data.settings;
+    $("timezone-correction-hint").hidden = !timezoneHasUnknownCorrections(data);
     ["annual_salary", "currency", "timezone", "provider", "service_id", "status_script_path", "night_pause_start", "night_pause_end"].forEach(function (key) {
       form.elements[key].value = settings[key] === null || settings[key] === undefined ? "" : settings[key];
     });
@@ -1453,6 +1659,10 @@
   function updatePrivacyControls() {
     const numbersHidden = hideNumbers(), timeHidden = hideTime();
     const toggle = $("privacy-toggle"), timeToggle = $("privacy-time-toggle");
+    toggle.disabled = !displayAvailable || (displayPending > 0 && hideNumbers());
+    timeToggle.disabled = !displayAvailable || (displayPending > 0 && hideTime());
+    toggle.title = timeToggle.title = t("显示或隐藏会同步到所有已连接界面。");
+    $("privacy-reveal-settings").disabled = $("privacy-reveal-time-settings").disabled = !displayAvailable || displayPending > 0;
     toggle.textContent = numbersHidden ? t("显示数字") : t("隐藏数字");
     toggle.setAttribute("aria-pressed", String(numbersHidden));
     toggle.setAttribute("aria-label", numbersHidden ? t("显示薪资与时薪数字") : t("隐藏薪资与时薪数字"));
@@ -1468,9 +1678,9 @@
     });
     const logs = document.querySelector(".logs-link");
     if (logs && logs.getAttribute("aria-disabled") !== "true") logs.setAttribute("href", isPrivate() && !window.hourlyPrivacy.canPersist() ? "/logs.html?privacy=" + window.hourlyPrivacy.fallbackValue() : "/logs.html");
-    $("trend-help").textContent = isPrivate()
-      ? t("两条曲线按日期对齐。所选数值已隐藏，空白表示缺少记录；可选择日期查看记录状态。")
-      : t("两条曲线按日期对齐，各自使用对应单位。空白表示缺少记录；点按图表或拖动日期滑块查看当天数据。");
+    $("trend-help").textContent = hideTime()
+      ? t("实心点表示已记录工时；外圈表示另有未知时段，空心点和虚线表示完全未知。")
+      : t("实心点表示已记录工时；外圈表示另有未知时段，空心点和虚线表示完全未知。时薪无可计算工时时留空。");
   }
   $("privacy-toggle").addEventListener("click", function () { window.hourlyPrivacy.setNumbersHidden(!hideNumbers()); });
   $("privacy-time-toggle").addEventListener("click", function () { window.hourlyPrivacy.setTimeHidden(!hideTime()); });
@@ -1480,6 +1690,8 @@
     updatePrivacyControls();
     if (data) { updateControls(); render(); }
   });
+  window.addEventListener("hourly:display-pending", updatePrivacyControls);
+  window.addEventListener("hourly:display-preferences", updatePrivacyControls);
   window.addEventListener("hourly:language-change", function () {
     // Never rebuild settings controls here: they may contain unsaved salary,
     // schedule or provider changes. Only update their labels and summaries.
@@ -1501,6 +1713,11 @@
   document.querySelectorAll("[data-mode]").forEach(function (button) { button.addEventListener("click", function () { if (mode === button.dataset.mode) return; mode = button.dataset.mode; selectedDate = null; $("day-detail").textContent = t("选择一个日期，查看当天的工时来源、收入与实际时薪。"); load(); }); });
   document.querySelectorAll("[data-period]").forEach(function (button) { button.addEventListener("click", function () { if (period === button.dataset.period) return; period = button.dataset.period; load(); }); });
   window.addEventListener("hourly:manual-change", function () { load(); });
+  refreshDisplayPreferences();
+  setInterval(refreshDisplayPreferences, 1000);
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) { window.hourlyPrivacy.forceHidden(); refreshDisplayPreferences(); }
+  });
   load();
   setInterval(function () { if (!document.hidden && !$("settings-dialog").open && !$("manual-dialog").open) load(); }, 15000);
   document.addEventListener("visibilitychange", function () { if (!document.hidden && !$("settings-dialog").open && !$("manual-dialog").open) load(); });

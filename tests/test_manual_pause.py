@@ -52,7 +52,7 @@ class ManualPauseTests(TestCase):
         self.assertEqual(result["sleep_estimated_hours"], 0)
         sleep_only = summarize([], settings, "today", START + 1200, sleep_intervals=sleeps)
         self.assertEqual(sleep_only["period_days"][0]["observed_hours"], 0)
-        self.assertEqual(sleep_only["period_days"][0]["income"], 0)
+        self.assertIsNone(sleep_only["period_days"][0]["income"])  # Salary is not configured.
         self.assertTrue(any(x["state"] == "unknown" and x["source"] == "manual_paused" for x in sleep_only["timeline"]))
 
     def test_paused_known_connection_remains_recorded_and_disconnected_is_preserved(self):

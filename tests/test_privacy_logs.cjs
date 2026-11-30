@@ -1,162 +1,163 @@
 "use strict";
-
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
+const flush = () => new Promise(resolve => setTimeout(resolve, 10));
+const epoch = "a".repeat(32);
+const prefs = (overrides = {}) => ({ numbers_hidden: true, time_hidden: false, language: "zh", language_initialized: true, revision: 1, numbers_revision: 0, time_revision: 0, epoch, ...overrides });
 
-function makePage({ hidden = false, saved = null, savedV2 = null, query = "", storageThrows = false, sharedPrivacy = null, sharedI18n = null, fetchImpl }) {
-  const values = new Map(hidden ? [["hourly-privacy-hidden", "1"]] : []);
-  if (saved !== null) values.set("hourly-privacy-hidden", saved);
-  if (savedV2 !== null) values.set("hourly-privacy-v2", JSON.stringify(savedV2));
-  const handlers = new Map();
-  const nodes = new Map();
-  function node() {
-    return { hidden: false, disabled: false, textContent: "", children: [],
-      addEventListener() {}, append(...items) { this.children.push(...items); },
-      replaceChildren(...items) { this.children = items; } };
-  }
+function page(fetchImpl, { theme = true, realTheme = false } = {}) {
+  const handlers = new Map(), nodes = new Map(), intervals = [];
+  function node() { return { hidden: false, disabled: false, textContent: "", children: [], addEventListener() {}, append(...x) { this.children.push(...x); }, replaceChildren(...x) { this.children = x; } }; }
   for (const id of ["log-privacy", "log-entries", "log-empty", "log-error", "log-status", "refresh-log"]) nodes.set(id, node());
-  const links = [node(), node()];
-  const window = { location: { hash: "", pathname: "/logs.html", search: query },
-    addEventListener(name, fn) { handlers.set(name, fn); } };
-  if (sharedPrivacy) window.hourlyPrivacy = sharedPrivacy;
-  if (sharedI18n) window.hourlyI18n = sharedI18n;
-  const context = { window, document: { getElementById: id => nodes.get(id), createElement: node,
-      querySelectorAll: () => links },
-    localStorage: { getItem: key => { if (storageThrows) throw Error("unavailable"); return values.get(key) ?? null; } },
-    sessionStorage: { getItem: () => "" }, history: { replaceState() {} },
-    URLSearchParams, Date, JSON, Number, setInterval() {}, fetch: fetchImpl };
+  const listeners = (name, fn) => handlers.set(name, [...(handlers.get(name) || []), fn]);
+  const window = { location: { hash: "", pathname: "/logs.html", search: "" }, addEventListener: listeners,
+    dispatchEvent(event) { for (const fn of handlers.get(event.type) || []) fn(event); } };
+  let numbers = true, time = true;
+  if (theme && !realTheme) window.hourlyPrivacy = { isNumbersHidden: () => numbers, isTimeHidden: () => time,
+    forceHidden() { this.applyShared(true, true); }, applyShared(n, t) { numbers = n; time = t; window.dispatchEvent({ type: "hourly:privacy-change" }); } };
+  const events = [];
+  listeners("hourly:display-preferences", e => events.push(e.detail));
+  const storage = new Map();
+  window.localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) };
+  window.matchMedia = () => ({ matches: false, addEventListener() {} });
+  window.location.href = "http://127.0.0.1:8765/logs.html";
+  window.history = { replaceState() {} };
+  const context = { window, document: { hidden: false, documentElement: { dataset: {} }, addEventListener() {}, getElementById: id => nodes.get(id), createElement: node, querySelectorAll: () => [node()] },
+    localStorage: window.localStorage, sessionStorage: { getItem: () => "" }, history: { replaceState() {} },
+    URL, URLSearchParams, Date, JSON, Number, AbortController, CustomEvent: class { constructor(type, options = {}) { this.type = type; this.detail = options.detail; } },
+    setInterval: fn => intervals.push(fn), setTimeout, clearTimeout, fetch: fetchImpl };
+  if (realTheme) vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../static/theme.js"), "utf8"), context);
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../static/logs.js"), "utf8"), context);
-  return { nodes, values, handlers, links };
+  return { window, nodes, intervals, events };
 }
+const result = value => ({ ok: true, json: async () => value });
+const entry = { timestamp: "2026-01-01T01:00:00Z", state: "connected", provider: "script", message: "private 123" };
 
-const flush = () => new Promise(resolve => setImmediate(resolve));
-
-test("cross-tab language changes rerender logs without exposing hidden details", async () => {
-  let language = "zh";
-  const dictionary = {};
-  const i18n = { register: entries => Object.assign(dictionary, entries), language: () => language,
-    t: text => language === "en" ? dictionary[text] || text : text };
-  const page = makePage({ sharedI18n: i18n, savedV2: { numbers: true, time: false }, fetchImpl: async () => ({
-    ok: true, json: async () => ({ entries: [{ timestamp: "2026-01-01T01:00:00Z", state: "connected", provider: "script", message: "private" }] })
-  }) });
-  await flush();
-  assert.equal(page.nodes.get("log-entries").children[0].children[0].children[1].textContent, "VPN 已连接");
-  language = "en";
-  page.handlers.get("hourly:language-change")();
-  await flush();
-  const item = page.nodes.get("log-entries").children[0];
-  assert.equal(item.children[0].children[1].textContent, "VPN connected");
-  assert.equal(item.children[1].textContent, "***");
+test("authenticated preferences synchronize language and mask log messages", async () => {
+  const p = page(async url => url === "/api/display-preferences" ? result(prefs()) : result({ entries: [entry] }));
+  await flush(); await flush();
+  assert.equal(p.events.at(-1).language, "zh");
+  assert.equal(p.nodes.get("log-privacy").hidden, true);
+  assert.equal(p.nodes.get("log-entries").children[0].children[1].textContent, "***");
+  assert.equal(p.nodes.get("log-entries").children[0].children[0].children[1].textContent, "VPN 已连接");
 });
 
-test("generic migrated sources retain readable labels and unknown names are not exposed", async () => {
-  const names = ["legacy_script", "verified_system", "unknown-company-provider", "__proto__"];
-  const page = makePage({ fetchImpl: async () => ({ ok: true, json: async () => ({ entries: names.map(provider => ({ timestamp: "2026-01-01T01:00:00Z", state: "connected", provider, message: "test" })) }) }) });
-  await flush();
-  const labels = page.nodes.get("log-entries").children.map(item => item.children[0].children[2].textContent);
-  assert.deepEqual(labels, ["其他来源", "其他来源", "需核对的系统 VPN", "本机状态脚本（旧记录）"]);
-});
-
-test("removing or clearing the preference cannot reveal hidden logs; explicit 0 can", async () => {
+test("missing privacy controller cannot reveal logs even with old browser settings", async () => {
   let calls = 0;
-  const page = makePage({ hidden: true, fetchImpl: async () => {
-    calls++;
-    return { ok: true, json: async () => ({ entries: [] }) };
-  } });
-  assert.equal(calls, 0);
-  assert.equal(page.nodes.get("log-privacy").hidden, false);
-  assert.equal(page.nodes.get("refresh-log").disabled, true);
-  assert.equal(page.links[0].href, "/?privacy=1");
-  page.values.delete("hourly-privacy-hidden");
-  page.handlers.get("storage")({ key: "hourly-privacy-hidden", newValue: null });
+  const p = page(async () => { calls++; return result({ entries: [entry] }); }, { theme: false });
   await flush();
   assert.equal(calls, 0);
-  assert.equal(page.nodes.get("log-privacy").hidden, false);
-  page.handlers.get("storage")({ key: null, newValue: null });
-  await flush();
-  assert.equal(calls, 0);
-  assert.equal(page.nodes.get("log-privacy").hidden, false);
-  page.values.set("hourly-privacy-hidden", "0");
-  page.handlers.get("storage")({ key: "hourly-privacy-hidden", newValue: "0" });
-  await flush();
-  assert.equal(calls, 1);
-  assert.equal(page.nodes.get("log-privacy").hidden, true);
-  assert.equal(page.links[0].href, "/");
+  assert.equal(p.nodes.get("log-privacy").hidden, false);
+  assert.equal(p.nodes.get("log-entries").children.length, 0);
 });
 
-test("a response arriving after hiding cannot put log details back", async () => {
-  let finish;
-  const page = makePage({ fetchImpl: () => new Promise(resolve => { finish = resolve; }) });
-  page.values.set("hourly-privacy-hidden", "1");
-  page.handlers.get("storage")({ key: "hourly-privacy-hidden", newValue: "1" });
-  finish({ ok: true, json: async () => ({ entries: [{ timestamp: "2026-01-01T01:00:00Z", state: "connected", provider: "script", message: "private" }] }) });
+test("external hide beats a delayed read without sending a duplicate write", async () => {
+  let getCount = 0, resolveOld, postCount = 0, state = prefs();
+  const p = page(async (url, options = {}) => {
+    if (url === "/api/session") return result({ csrf_token: "csrf" });
+    if (url === "/api/display-preferences" && options.method === "POST") {
+      postCount++;
+      return result(state);
+    }
+    if (url === "/api/display-preferences") {
+      if (++getCount === 1) return result(prefs());
+      if (getCount === 2) return new Promise(resolve => { resolveOld = resolve; });
+      return result(state);
+    }
+    return result({ entries: [entry] });
+  });
+  await flush(); await flush();
+  assert.equal(p.nodes.get("log-privacy").hidden, true);
+  p.intervals[0](); await flush();
+  p.window.dispatchEvent({ type: "hourly:external-privacy-hide", detail: { time_hidden: true } });
+  assert.equal(p.nodes.get("log-privacy").hidden, false);
   await flush();
-  assert.equal(page.nodes.get("log-entries").children.length, 0);
-  assert.equal(page.nodes.get("log-privacy").hidden, false);
-  assert.equal(page.nodes.get("refresh-log").disabled, true);
+  resolveOld(result(prefs())); await flush();
+  assert.equal(p.nodes.get("log-privacy").hidden, false);
+  assert.equal(p.nodes.get("log-entries").children.length, 0);
+  state = prefs({ time_hidden: true, revision: 2, time_revision: 1 });
+  p.intervals[0](); await flush();
+  state = prefs({ time_hidden: false, revision: 3, time_revision: 2 });
+  p.intervals[0](); await flush();
+  assert.equal(p.nodes.get("log-privacy").hidden, true);
+  assert.equal(postCount, 0);
 });
 
-test("privacy query protects standalone logs when storage is unavailable", () => {
-  let calls = 0;
-  const page = makePage({ query: "?privacy=1", storageThrows: true, fetchImpl: () => { calls++; } });
-  assert.equal(calls, 0);
-  assert.equal(page.nodes.get("log-privacy").hidden, false);
+test("preference connection failure hides previously visible logs", async () => {
+  let failed = false;
+  const p = page(async url => {
+    if (url === "/api/display-preferences") { if (failed) throw Error("offline"); return result(prefs()); }
+    return result({ entries: [entry] });
+  });
+  await flush(); await flush();
+  assert.equal(p.nodes.get("log-privacy").hidden, true);
+  failed = true; p.intervals[0](); await flush();
+  assert.equal(p.nodes.get("log-privacy").hidden, false);
+  assert.equal(p.nodes.get("log-entries").children.length, 0);
+  assert.equal(p.window.hourlyDisplayPreferences.current(), null);
 });
 
-test("privacy query overrides an old visible preference when saving failed", () => {
-  let calls = 0;
-  const page = makePage({ query: "?privacy=1", saved: "0", fetchImpl: () => { calls++; } });
-  assert.equal(calls, 0);
-  assert.equal(page.nodes.get("log-privacy").hidden, false);
-});
-
-test("shared privacy changes reveal logs only after an explicit request", async () => {
-  let calls = 0;
-  let hidden = true;
-  const page = makePage({ sharedPrivacy: { isNumbersHidden: () => false, isTimeHidden: () => hidden }, fetchImpl: async () => {
-    calls++;
-    return { ok: true, json: async () => ({ entries: [] }) };
-  } });
-  assert.equal(calls, 0);
-  assert.equal(page.nodes.get("log-privacy").hidden, false);
-  hidden = false;
-  page.handlers.get("hourly:privacy-change")({ detail: { hidden: false, numbersHidden: false, timeHidden: false } });
+test("language changes rerender labels and unknown providers stay generic", async () => {
+  const p = page(async url => url === "/api/display-preferences" ? result(prefs()) : result({ entries: [{ ...entry, provider: "unknown-company-provider" }] }));
+  await flush(); await flush();
+  p.window.hourlyI18n = { language: () => "en", t: value => ({ "VPN 已连接": "VPN connected", "其他来源": "Other source" }[value] || value) };
+  p.window.dispatchEvent({ type: "hourly:language-change" });
   await flush();
-  assert.equal(calls, 1);
-  assert.equal(page.nodes.get("log-privacy").hidden, true);
+  const meta = p.nodes.get("log-entries").children[0].children[0].children;
+  assert.equal(meta[1].textContent, "VPN connected");
+  assert.equal(meta[2].textContent, "Other source");
 });
 
-test("numbers-only privacy keeps timestamps but masks arbitrary log messages", async () => {
-  const page = makePage({ savedV2: { numbers: true, time: false }, fetchImpl: async () => ({
-    ok: true, json: async () => ({ entries: [{ timestamp: "2026-01-01T01:00:00Z", state: "connected", provider: "script", message: "金额 12345" }] })
-  }) });
+test("a log response arriving after privacy is enabled stays hidden", async () => {
+  let resolveLog;
+  const p = page(async (url, options = {}) => {
+    if (url === "/api/display-preferences" && options.method === "POST") return result(prefs({ time_hidden: true, revision: 2 }));
+    if (url === "/api/display-preferences") return result(prefs());
+    if (url === "/api/session") return result({ csrf_token: "csrf" });
+    return new Promise(resolve => { resolveLog = resolve; });
+  });
   await flush();
-  assert.equal(page.nodes.get("log-privacy").hidden, true);
-  assert.equal(page.nodes.get("refresh-log").disabled, false);
-  assert.equal(page.nodes.get("log-entries").children[0].children[1].textContent, "***");
-  assert.equal(page.links[0].href, "/?privacy=numbers");
+  p.window.dispatchEvent({ type: "hourly:external-privacy-hide", detail: { time_hidden: true } });
+  resolveLog(result({ entries: [entry] }));
+  await flush();
+  assert.equal(p.nodes.get("log-entries").children.length, 0);
+  assert.equal(p.nodes.get("log-privacy").hidden, false);
 });
 
-test("time-only fallback hides logs without converting to both flags", () => {
-  let calls = 0;
-  const page = makePage({ query: "?privacy=time", storageThrows: true, fetchImpl: () => { calls++; } });
-  assert.equal(calls, 0);
-  assert.equal(page.nodes.get("log-privacy").hidden, false);
-  assert.equal(page.links[0].href, "/?privacy=time");
+test("ordinary cross-tab privacy state and temporary masking never post to the service", async () => {
+  let posts = 0;
+  const p = page(async (url, options = {}) => {
+    if (url === "/api/display-preferences" && options.method === "POST") { posts++; return result(prefs()); }
+    if (url === "/api/display-preferences") return result(prefs({ numbers_hidden: false, time_hidden: false }));
+    return result({ entries: [entry] });
+  }, { realTheme: true });
+  await flush(); await flush();
+  p.window.dispatchEvent({ type: "storage", key: "hourly-privacy-v2", newValue: '{"numbers":true,"time":true}' });
+  p.window.dispatchEvent({ type: "storage", key: "hourly-privacy-hidden", newValue: "1" });
+  p.window.hourlyPrivacy.forceHidden();
+  p.window.hourlyPrivacy.applyShared(false, false);
+  await flush();
+  assert.equal(posts, 0);
 });
 
-test("switching numbers privacy clears stale messages and renders masked data", async () => {
-  let numbersHidden = false;
-  const page = makePage({ sharedPrivacy: { isNumbersHidden: () => numbersHidden, isTimeHidden: () => false },
-    fetchImpl: async () => ({ ok: true, json: async () => ({ entries: [{ timestamp: "2026-01-01T01:00:00Z", state: "connected", provider: "script", message: "金额 12345" }] }) }) });
+test("real theme immediately hides only the intended dimension without posting", async () => {
+  const posts = [];
+  const p = page(async (url, options = {}) => {
+    if (url === "/api/session") return result({ csrf_token: "csrf" });
+    if (url === "/api/display-preferences" && options.method === "POST") {
+      const body = JSON.parse(options.body); posts.push(body);
+      return result(prefs({ numbers_hidden: true, time_hidden: false, revision: 2 }));
+    }
+    if (url === "/api/display-preferences") return result(prefs({ numbers_hidden: false, time_hidden: false }));
+    return result({ entries: [entry] });
+  }, { realTheme: true });
+  await flush(); await flush();
+  p.window.dispatchEvent({ type: "storage", key: "hourly-privacy-hide-intent", newValue: JSON.stringify({ numbers_hidden: true, time_hidden: false, nonce: "once" }) });
+  assert.equal(p.window.hourlyPrivacy.isNumbersHidden(), true);
+  assert.equal(p.window.hourlyPrivacy.isTimeHidden(), false);
   await flush();
-  assert.equal(page.nodes.get("log-entries").children[0].children[1].textContent, "金额 12345");
-  numbersHidden = true;
-  page.handlers.get("hourly:privacy-change")({ detail: { hidden: true, numbersHidden: true, timeHidden: false } });
-  assert.equal(page.nodes.get("log-entries").children.length, 0);
-  await flush();
-  assert.equal(page.nodes.get("log-entries").children[0].children[1].textContent, "***");
+  assert.equal(posts.length, 0);
 });

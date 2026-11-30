@@ -48,7 +48,7 @@ test("clearing or corrupting storage does not silently reveal hidden values", ()
   p.storage({ key: "hourly-privacy-v2", newValue: "invalid" });
   assert.equal(p.root.dataset.privacy, "hidden");
   p.storage({ key: "hourly-privacy-v2", newValue: '{"numbers":false,"time":false}' });
-  assert.equal(p.root.dataset.privacy, "shown");
+  assert.equal(p.root.dataset.privacy, "hidden");
 });
 
 test("a hidden navigation preference persists when storage is available again", () => {
@@ -58,25 +58,35 @@ test("a hidden navigation preference persists when storage is available again", 
   assert.deepEqual(JSON.parse(p.values.get("hourly-privacy-v2")), { numbers: true, time: true });
 });
 
-test("each privacy switch is independent and sends complete state", () => {
+test("each privacy switch sends only its own shared dimension", async () => {
   const p = page();
+  const requests = [];
+  p.window.hourlyDisplayPreferences = { update: async patch => { requests.push(patch); } };
+  // The authenticated service confirms that both dimensions may be visible.
+  p.window.hourlyPrivacy.applyShared(false, false);
   p.window.hourlyPrivacy.setNumbersHidden(true);
   assert.equal(p.window.hourlyPrivacy.isNumbersHidden(), true);
   assert.equal(p.window.hourlyPrivacy.isTimeHidden(), false);
   assert.equal(p.root.dataset.privacyNumbers, "hidden");
   assert.equal(p.root.dataset.privacyTime, "shown");
-  assert.deepEqual(JSON.parse(p.values.get("hourly-privacy-v2")), { numbers: true, time: false });
-  assert.equal(p.values.get("hourly-privacy-hidden"), "1");
+  assert.equal(JSON.parse(p.values.get("hourly-privacy-hide-intent")).numbers_hidden, true);
+  assert.equal(JSON.parse(p.values.get("hourly-privacy-hide-intent")).time_hidden, false);
   assert.equal(p.events.at(-1).detail.numbersHidden, true);
   assert.equal(p.events.at(-1).detail.timeHidden, false);
   p.window.hourlyPrivacy.setTimeHidden(true);
   p.window.hourlyPrivacy.setNumbersHidden(false);
-  assert.equal(p.window.hourlyPrivacy.isNumbersHidden(), false);
+  // Reveals wait for a verified service response.
+  assert.equal(p.window.hourlyPrivacy.isNumbersHidden(), true);
   assert.equal(p.window.hourlyPrivacy.isTimeHidden(), true);
   assert.equal(p.window.hourlyPrivacy.isHidden(), true);
+  p.window.hourlyPrivacy.applyShared(false, true);
   p.window.hourlyPrivacy.setTimeHidden(false);
+  assert.equal(p.window.hourlyPrivacy.isHidden(), true);
+  p.window.hourlyPrivacy.applyShared(false, false);
   assert.equal(p.window.hourlyPrivacy.isHidden(), false);
-  assert.equal(p.values.get("hourly-privacy-hidden"), "0");
+  assert.deepEqual(JSON.parse(JSON.stringify(requests)), [
+    {numbers_hidden:true}, {time_hidden:true}, {numbers_hidden:false}, {time_hidden:false},
+  ]);
 });
 
 test("cross-tab state is atomic and the legacy notification cannot overwrite it", () => {
@@ -86,17 +96,27 @@ test("cross-tab state is atomic and the legacy notification cannot overwrite it"
   p.storage({ key: "hourly-privacy-v2", newValue: updated });
   p.storage({ key: "hourly-privacy-hidden", newValue: "1" });
   assert.equal(p.root.dataset.privacyNumbers, "hidden");
-  assert.equal(p.root.dataset.privacyTime, "shown");
+  assert.equal(p.root.dataset.privacyTime, "hidden");
 });
 
-test("URL fallback preserves each independent choice without browser storage", () => {
-  for (const [value, numbers, time] of [["numbers", true, false], ["time", false, true], ["1", true, true]]) {
+test("URL fallback never reveals a dimension before service confirmation", () => {
+  for (const value of ["numbers", "time", "1"]) {
     const p = page({ search: "?privacy=" + value, storageThrows: true });
     assert.equal(p.window.hourlyPrivacy.canPersist(), false);
-    assert.equal(p.window.hourlyPrivacy.isNumbersHidden(), numbers);
-    assert.equal(p.window.hourlyPrivacy.isTimeHidden(), time);
-    assert.equal(p.window.hourlyPrivacy.fallbackValue(), value);
+    assert.equal(p.window.hourlyPrivacy.isNumbersHidden(), true);
+    assert.equal(p.window.hourlyPrivacy.isTimeHidden(), true);
+    assert.equal(p.window.hourlyPrivacy.fallbackValue(), "1");
   }
+});
+
+test("a failed synchronization hides both dimensions", async () => {
+  const p = page();
+  p.window.hourlyDisplayPreferences = { update: async () => { throw new Error("offline"); } };
+  p.window.hourlyPrivacy.applyShared(false, false);
+  p.window.hourlyPrivacy.setNumbersHidden(true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(p.window.hourlyPrivacy.isNumbersHidden(), true);
+  assert.equal(p.window.hourlyPrivacy.isTimeHidden(), true);
 });
 
 test("a partial navigation fallback cannot reveal another saved hidden dimension", () => {
@@ -126,4 +146,25 @@ test("a malformed saved v2 preference fails closed", () => {
   const p = page({ savedV2: "broken" });
   assert.equal(p.window.hourlyPrivacy.isNumbersHidden(), true);
   assert.equal(p.window.hourlyPrivacy.isTimeHidden(), true);
+});
+
+
+test("only explicit hides broadcast a unique per-dimension intent", () => {
+  const p = page();
+  p.window.hourlyPrivacy.applyShared(false, false);
+  p.window.hourlyPrivacy.forceHidden();
+  assert.equal(p.values.get("hourly-privacy-hide-intent"), undefined);
+  p.window.hourlyPrivacy.applyShared(false, false);
+  p.window.hourlyDisplayPreferences = { update: async () => {} };
+  p.window.hourlyPrivacy.setNumbersHidden(true);
+  const first = JSON.parse(p.values.get("hourly-privacy-hide-intent"));
+  assert.equal(first.numbers_hidden, true);
+  assert.equal(first.time_hidden, false);
+  p.window.hourlyPrivacy.setNumbersHidden(true);
+  assert.notEqual(JSON.parse(p.values.get("hourly-privacy-hide-intent")).nonce, first.nonce);
+  const q = page();
+  q.storage({key:"hourly-privacy-hide-intent", newValue: JSON.stringify(first)});
+  const event = q.events.find(e => e.type === "hourly:external-privacy-hide");
+  assert.equal(event.detail.numbers_hidden, true);
+  assert.equal(event.detail.time_hidden, undefined);
 });
