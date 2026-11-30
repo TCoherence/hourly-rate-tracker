@@ -120,6 +120,9 @@ def open_browser(access, browser_app=None):
 
 def main():
     parser = argparse.ArgumentParser(description="打开或停止本机时薪工具")
+    parser.add_argument(
+        "--version", action="version", version=(ROOT / "VERSION").read_text(encoding="ascii").strip()
+    )
     parser.add_argument("--stop", action="store_true")
     parser.add_argument("--data-dir", type=Path, default=None)
     parser.add_argument("--port", type=int, default=8765)

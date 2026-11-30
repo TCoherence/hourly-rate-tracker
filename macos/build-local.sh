@@ -4,6 +4,11 @@ set -euo pipefail
 # Local preview builder. Optional --runtime must point to a relocatable Python
 # distribution prepared separately; it is never downloaded by this script.
 project_dir="$(cd "$(dirname "$0")/.." && pwd -P)"
+version="$(cat "$project_dir/VERSION")"
+if ! [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+  echo "VERSION must use the MAJOR.MINOR.PATCH format." >&2
+  exit 1
+fi
 output_dir="$project_dir/macos/build"
 runtime_dir=""
 while [ "$#" -gt 0 ]; do
@@ -28,7 +33,7 @@ if [ -n "$runtime_dir" ] && [ ! -x "$runtime_dir/bin/python3" ]; then
 fi
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/backend/static"
 backend="$app/Contents/Resources/backend"
-for file in app.py autostart.py binary_backup.py browser_auth.py core.py data_directory.py exporting.py holidays.py instance.py launcher.py legacy_compat.py power.py screen_alerts.py screen_monitor.py store.py timezone_detect.py vpn.py; do
+for file in VERSION app.py autostart.py binary_backup.py browser_auth.py core.py data_directory.py exporting.py holidays.py instance.py launcher.py legacy_compat.py power.py screen_alerts.py screen_monitor.py store.py timezone_detect.py vpn.py; do
   cp "$project_dir/$file" "$backend/$file"
 done
 for file in app.js dashboard-translations.js draft-undo.js history-calendar-core.js history-calendar.js i18n.js index.html logs.html logs.js manual.css manual.js style.css theme.js timeline.css; do
@@ -37,7 +42,7 @@ done
 if [ -n "$runtime_dir" ]; then
   /usr/bin/ditto "$runtime_dir" "$app/Contents/Resources/runtime"
 fi
-cat > "$app/Contents/Info.plist" <<'PLIST'
+cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -46,8 +51,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleName</key><string>Hourly Rate</string>
 <key>CFBundleDisplayName</key><string>工作占用</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.1</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>$version</string>
+<key>CFBundleVersion</key><string>$version</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>LSUIElement</key><true/>
 <key>NSHighResolutionCapable</key><true/>
