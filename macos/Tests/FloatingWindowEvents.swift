@@ -91,24 +91,35 @@ import SwiftUI
                 }
                 throw Failure.timedOut
             }
-            // A drag must move even with one coalesced move event, and must
-            // not also act as a click and pin the panel open on mouse-up.
+            step = "hover over the compact desktop pet"
+            pointer = NSPoint(x: panel.frame.midX, y: panel.frame.midY)
+            controller.handleHover(true)
+            guard !model.detailsOpen, panel.frame.size == NSSize(width: 128, height: 84)
+            else { throw Failure.invalidState }
+
+            // A coalesced drag event must move the pet. Releasing the drag
+            // with the pointer over the pet must keep the details closed.
             step = "drag the compact pet"
             let initial = panel.frame.origin
             try send(.leftMouseDown, NSPoint(x: 64, y: 50))
             try send(.leftMouseDragged, NSPoint(x: 84, y: 60))
+            pointer = NSPoint(x: panel.frame.midX, y: panel.frame.midY)
             try send(.leftMouseUp, NSPoint(x: 64, y: 50))
             try await Task.sleep(nanoseconds: 300_000_000)
             guard abs(panel.frame.origin.x - initial.x - 20) < 1,
                   abs(panel.frame.origin.y - initial.y - 10) < 1,
-                  !model.pinned, panel.frame.size == NSSize(width: 128, height: 84)
+                  !model.detailsOpen, panel.frame.size == NSSize(width: 128, height: 84)
             else { throw Failure.invalidState }
-            // Click the collapsed animal to pin open, then the primary button.
+            // Desktop details stay open until an explicit close.
             step = "expand and pause at the center"
             let closedBody = try paintedBody()
             try click(NSPoint(x: 64, y: 50))
             try await Task.sleep(nanoseconds: 300_000_000)
-            guard panel.frame.size == NSSize(width: 228, height: 152) else { throw Failure.invalidState }
+            pointer = NSPoint(x: -10_000, y: -10_000)
+            controller.handleHover(false)
+            try await Task.sleep(for: .milliseconds(180))
+            guard model.detailsOpen, panel.frame.size == NSSize(width: 228, height: 152)
+            else { throw Failure.invalidState }
             let openBody = try paintedBody()
             guard abs(openBody.minX - closedBody.minX) <= 1,
                   abs(openBody.minY - closedBody.minY) <= 1,
@@ -252,7 +263,7 @@ import SwiftUI
             pointer = NSPoint(x: handle.midX, y: handle.midY)
             controller.handleHover(true)
             try await Task.sleep(for: .milliseconds(200))
-            guard controller.isTucked, panel.frame == handle, !model.pinned else {
+            guard controller.isTucked, panel.frame == handle, !model.detailsOpen else {
                 fputs("Hover expanded the dock\n", stderr)
                 throw Failure.invalidState
             }
@@ -260,7 +271,7 @@ import SwiftUI
             try send(.leftMouseDragged, NSPoint(x: 19, y: 76))
             try send(.leftMouseUp, NSPoint(x: 19, y: 46))
             handle = handle.offsetBy(dx: 0, dy: 30)
-            guard controller.isTucked, panel.frame == handle, !model.pinned else {
+            guard controller.isTucked, panel.frame == handle, !model.detailsOpen else {
                 fputs("Dragging along the edge moved or opened the wrong frame: \(panel.frame)\n", stderr)
                 throw Failure.invalidState
             }
@@ -270,7 +281,7 @@ import SwiftUI
             try click(NSPoint(x: 19, y: 46))
             try await Task.sleep(for: .milliseconds(650))
             controller.handleHover(true)
-            guard !controller.isTucked, !model.pinned, panel.frame.size == NSSize(width: 128, height: 84),
+            guard !controller.isTucked, !model.detailsOpen, panel.frame.size == NSSize(width: 128, height: 84),
                   panel.frame.maxX == bounds.maxX else {
                 fputs("Clicking the artwork must show only the compact pet\n", stderr)
                 throw Failure.invalidState
@@ -294,13 +305,13 @@ import SwiftUI
             controller.handleHover(false)
             try await waitUntilDocked()
 
-            step = "open details from the compact pet without pinning"
+            step = "open details temporarily from the dock"
             pointer = NSPoint(x: handle.midX, y: handle.midY)
             try click(NSPoint(x: 19, y: 13))
             try await Task.sleep(for: .milliseconds(650))
             try click(NSPoint(x: 64, y: 50))
             try await Task.sleep(for: .milliseconds(200))
-            guard !controller.isTucked, !model.pinned, panel.frame.size == NSSize(width: 228, height: 152)
+            guard !controller.isTucked, model.detailsOpen, panel.frame.size == NSSize(width: 228, height: 152)
             else { throw Failure.invalidState }
             pointer = NSPoint(x: -10_000, y: -10_000)
             controller.handleHover(false)
@@ -313,7 +324,7 @@ import SwiftUI
             pointer = NSPoint(x: handle.midX - 124, y: handle.midY)
             try send(.leftMouseUp, NSPoint(x: 19, y: 46))
             controller.handleHover(true)
-            guard !controller.isTucked, !model.pinned, panel.frame.size == NSSize(width: 128, height: 84) else {
+            guard !controller.isTucked, !model.detailsOpen, panel.frame.size == NSSize(width: 128, height: 84) else {
                 fputs("Dragging away from the edge expanded the details\n", stderr)
                 throw Failure.invalidState
             }

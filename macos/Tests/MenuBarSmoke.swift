@@ -116,10 +116,9 @@ import Foundation
         capture(window, "packing")
         movePointer(NSPoint(x: anchor.midX, y: anchor.midY))
         pet.handleHover(true)
-        let reopened = window.frame
         try? await Task.sleep(for: .milliseconds(760))
-        precondition(!pet.isTucked && window.frame == reopened && reopened.width == 228,
-                     "A canceled tuck must not complete after re-entry")
+        precondition(!pet.isTucked && window.frame == anchor,
+                     "Re-entry should cancel the tuck without opening details")
         movePointer(NSPoint(x: -100_000, y: -100_000))
         pet.handleHover(false)
         try? await Task.sleep(for: .milliseconds(1_700))

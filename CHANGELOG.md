@@ -4,10 +4,19 @@
 
 ## 未发布 / Unreleased
 
+## 0.2.1 · 本机预览 / Local preview
+
+### 简体中文
+
 - Web、Mac 和 README 统一使用「小驴想下班 / Donkey Hours」。
-- 小驴支持四边停靠。点击整个把手都能唤出小驴，拖动把手可调整位置。点击小驴查看详情，移开鼠标自动收回。首次手动隐藏时可从菜单栏提示卡直接找回。
+- 点击桌面小驴可展开或收起详情。拖动小驴只调整位置。
+- 小驴可停靠在屏幕四边。点击把手唤出小驴，移开鼠标后自动收回。首次手动隐藏时可从菜单栏提示卡直接找回。
+
+### English
+
 - The web, Mac app, and README use the same product name, Donkey Hours.
-- The donkey docks on all four edges. Click anywhere on the tab to bring it back, or drag the tab to move it. Click the donkey for controls and move the pointer away to tuck it again. The first time you hide it manually, a menu bar tip offers a restore button.
+- Click the desktop donkey to open or close its controls. Drag it to move it.
+- The donkey docks on all four edges. Click the tab to bring it back, and move the pointer away to tuck it again. The first time you hide it manually, a menu bar tip offers a restore button.
 
 ## 0.2.0 · 预览基线 / Preview baseline
 

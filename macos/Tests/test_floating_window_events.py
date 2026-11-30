@@ -32,7 +32,7 @@ class FloatingWindowEventsTest(unittest.TestCase):
                 self.assertEqual(source.count(old), 1, old)
                 return source.replace(old, new)
             pet = replace_once(pet, 'private struct FloatingPetView: View', 'struct FloatingPetView: View')
-            pet = replace_once(pet, '@Published fileprivate var pinned', '@Published var pinned')
+            pet = replace_once(pet, '@Published fileprivate var detailsOpen', '@Published var detailsOpen')
             delegate = replace_once(delegate, 'private let model = FloatingPetModel()', 'let model = FloatingPetModel()')
             delegate = replace_once(delegate, 'private var client: ServiceBridge?', 'var client: ServiceBridge?')
             delegate = replace_once(delegate, 'private func apply(', 'func apply(')

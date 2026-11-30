@@ -6,7 +6,7 @@
 
 首次隐藏浮窗时，菜单栏附近会出现小驴提示卡，点“显示浮窗”即可找回。之后也可在菜单栏点小驴图标，选择“显示浮窗”。隐藏只影响显示，不会暂停计时；菜单也提供暂停或恢复。退出浮窗应用不会停止后台，若要停止后台，请使用现有的停止工具。网页设置中的登录启动只控制后台，不会让浮窗自动出现。
 
-小驴收起时没有整块底色；悬停或点击可展开操作，夜间自动暂停时会睡觉。动画遵循系统的“减少动态效果”设置。
+点击桌面上的小驴可展开操作，再点一次收起。小驴收起时没有整块底色，夜间自动暂停时会睡觉。动画遵循系统的“减少动态效果”设置。
 
 把小驴拖到屏幕可用区域的任一边，移开鼠标后会缩成一个把手。点击把手的任意位置，小驴都会滑回来。再点击小驴可看详情，鼠标移开会自动收回。可以拖动把手调整位置，或从菜单栏选择“显示浮窗”找回。菜单中的“靠边自动隐藏”可以关闭此行为，“设置…”会直接打开仪表盘设置。
 
@@ -36,7 +36,8 @@ and support the target Mac architecture. The build script does not download it.
 The bundled runtime takes precedence; without one, the preview needs a local
 Python installation. The current preview has only been tested on Apple Silicon;
 Intel support and distribution signing/notarization are not yet verified.
-The compact pet has a transparent background; hover or click to expand it.
+Click the desktop pet to open its controls. Click it again to collapse them.
+The compact pet has a transparent background.
 Nighttime automatic pauses use a sleeping state, and animations respect the
 system's Reduce Motion preference.
 The first time you hide the pet, a tip near the menu bar offers a Show Floating

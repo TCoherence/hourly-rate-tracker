@@ -58,7 +58,7 @@ import Foundation
 
         model.showNumbers = true
         model.showTime = true
-        model.resetPrivacy()
+        model.closeDetails()
         // Hiding/reopening the pet does not overwrite authenticated shared
         // display choices; service disconnection explicitly hides in delegate.
         precondition(model.showNumbers && model.showTime)

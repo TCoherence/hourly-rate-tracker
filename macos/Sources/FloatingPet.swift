@@ -170,8 +170,7 @@ enum PetEdgeMotion {
     @Published var showTime = false
     @Published var privacyBusy = false
     @Published var privacyAvailable = false
-    @Published fileprivate var hovered = false
-    @Published fileprivate var pinned = false
+    @Published fileprivate var detailsOpen = false
     @Published fileprivate var petOnRight = false
     @Published fileprivate var petOnBottom = false
     @Published fileprivate var dockEdge: PetDockEdge?
@@ -186,7 +185,7 @@ enum PetEdgeMotion {
     var onHide: (() -> Void)?
     var onPrivacyChange: ((Bool?, Bool?) -> Void)?
 
-    func resetPrivacy() { hovered = false; pinned = false }
+    func closeDetails() { detailsOpen = false }
 }
 
 private final class PetPanel: NSPanel {
@@ -211,7 +210,6 @@ private final class PetPanel: NSPanel {
     private var hideTask: Task<Void, Never>?
     private var exitTask: Task<Void, Never>?
     private var revealTask: Task<Void, Never>?
-    private var hoverSuppressedUntilExit = false
     private let pointerLocation: () -> NSPoint
     private let reduceMotion: () -> Bool
     var isTucked: Bool { tuckedAnchor != nil }
@@ -259,10 +257,9 @@ private final class PetPanel: NSPanel {
             revealDockedPet(autoHideDelay: .seconds(3))
             return
         }
-        // Reopening an overlay on a shared screen must not reveal values.
-        model.resetPrivacy()
+        // Reopen with the details collapsed.
+        model.closeDetails()
         model.revealedFromEdge = false
-        hoverSuppressedUntilExit = false
         exitTask?.cancel()
         restoreFromEdge()
         resize(false)
@@ -356,14 +353,12 @@ private final class PetPanel: NSPanel {
         if edgeAutoHide, let (edge, bounds) = dockingEdge(for: anchor, tolerance: 12) {
             anchor = snapped(anchor, to: edge, in: bounds)
         }
-        let inside = old.contains(pointerLocation())
         model.dragging = false
         if model.revealedFromEdge {
             model.revealedFromEdge = false
-            hoverSuppressedUntilExit = inside
+            model.closeDetails()
         }
-        model.hovered = inside && !hoverSuppressedUntilExit
-        if model.hovered || model.pinned {
+        if model.detailsOpen {
             placeExpanded(anchoredAt: anchor)
         } else {
             collapsedOffset = nil
@@ -380,10 +375,6 @@ private final class PetPanel: NSPanel {
         var anchor = constrained(NSRect(x: handle.midX - collapsed.width / 2, y: handle.midY - collapsed.height / 2,
                                         width: collapsed.width, height: collapsed.height))
         model.dragging = false
-        model.hovered = false
-        // A docked drag never expands the card, including when dropped back
-        // onto the mascot at a free position.
-        hoverSuppressedUntilExit = true
         if edgeAutoHide, let (edge, bounds) = dockingEdge(for: handle, tolerance: 12) {
             anchor = snapped(anchor, to: edge, in: bounds)
             tuckedAnchor = anchor
@@ -416,45 +407,36 @@ private final class PetPanel: NSPanel {
     }
 
     func handleHover(_ inside: Bool) {
-        guard let panel = window, panel.isVisible, !model.dragging else { return }
-        if hoverSuppressedUntilExit, !panel.frame.contains(pointerLocation()) {
-            hoverSuppressedUntilExit = false
-            scheduleEdgeHide()
-        }
-        guard !isTucked, !hoverSuppressedUntilExit else { return }
+        guard let panel = window, panel.isVisible, !model.dragging, !isTucked else { return }
         if inside {
             guard panel.frame.contains(pointerLocation()) else { return }
             exitTask?.cancel()
             cancelEdgeHide()
-            // The arrow reveals the mascot. In this mode the card opens only
-            // when the mascot itself is clicked.
-            guard !model.revealedFromEdge else { return }
-            model.hovered = true
-            resize(true)
             return
         }
-        guard model.hovered else {
-            if model.revealedFromEdge, !panel.frame.contains(pointerLocation()) { scheduleEdgeHide() }
+        guard !panel.frame.contains(pointerLocation()) else { return }
+        guard model.detailsOpen else {
+            scheduleEdgeHide()
             return
         }
+        guard model.revealedFromEdge else { return }
         exitTask?.cancel()
         // The tracking region can emit a stale exit during a frame change.
         exitTask = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(140)) } catch { return }
             guard let self, let panel = self.window, panel.isVisible, !self.model.dragging,
+                  self.model.revealedFromEdge, self.model.detailsOpen,
                   !panel.frame.contains(self.pointerLocation()) else { return }
-            self.model.hovered = false
-            self.resize(self.model.pinned)
+            self.model.closeDetails()
+            self.resize(false)
         }
     }
 
     private func revealDockedPet(autoHideDelay: Duration = .milliseconds(650)) {
         guard !model.dragging, let anchor = tuckedAnchor, let panel = window, let edge = model.dockEdge else { return }
         exitTask?.cancel()
-        model.pinned = false
-        model.hovered = false
+        model.closeDetails()
         model.revealedFromEdge = true
-        hoverSuppressedUntilExit = false
         let handle = panel.frame
         let frame = constrained(anchor)
         let animate = !reduceMotion()
@@ -496,13 +478,13 @@ private final class PetPanel: NSPanel {
 
     private func scheduleEdgeHide(after delay: Duration = .milliseconds(650)) {
         cancelEdgeHide()
-        guard edgeAutoHide, !isTucked, !model.pinned, !model.dragging, model.revealing == nil,
+        guard edgeAutoHide, !isTucked, !model.detailsOpen, !model.dragging, model.revealing == nil,
               let panel = window, panel.frame.size == collapsed,
               dockingEdge(for: panel.frame) != nil else { return }
         hideTask = Task { [weak self] in
             do { try await Task.sleep(for: delay) } catch { return }
             guard let self, let panel = self.window, panel.isVisible, self.edgeAutoHide,
-                  !self.model.pinned, !self.model.hovered, !self.model.dragging,
+                  !self.model.detailsOpen, !self.model.dragging,
                   panel.frame.size == self.collapsed, !panel.frame.contains(self.pointerLocation()),
                   let (edge, _) = self.dockingEdge(for: panel.frame) else { return }
             let anchor = panel.frame
@@ -513,7 +495,7 @@ private final class PetPanel: NSPanel {
                 do { try await Task.sleep(for: .seconds(PetEdgeMotion.tuckDuration)) } catch { return }
                 self.model.tucking = nil
             }
-            guard panel.isVisible, panel.frame == anchor, !self.model.hovered, !self.model.pinned,
+            guard panel.isVisible, panel.frame == anchor, !self.model.detailsOpen,
                   !self.model.dragging, !anchor.contains(self.pointerLocation()) else { return }
             self.tuckedAnchor = anchor
             self.model.revealedFromEdge = false
@@ -936,7 +918,6 @@ private struct FloatingPetView: View {
     var onHover: (Bool) -> Void = { _ in }
     var onDockClick: () -> Void = {}
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var isOpen: Bool { model.hovered || model.pinned }
     private var primaryAction: PetPrimaryAction {
         PetPrimaryAction.resolve(status: model.status, isTrackingEnabled: model.isTrackingEnabled,
                                  canEnableTracking: model.canEnableTracking)
@@ -1002,7 +983,7 @@ private struct FloatingPetView: View {
                     .accessibilityLabel(petText("打开仪表盘", "Open dashboard"))
                     .help(petText("打开仪表盘", "Open dashboard"))
                     .disabled(model.onOpenDashboard == nil)
-                Button(petText("隐藏", "Hide")) { model.resetPrivacy(); model.onHide?() }
+                Button(petText("隐藏", "Hide")) { model.closeDetails(); model.onHide?() }
                     .disabled(model.onHide == nil)
             }.font(.system(size: 10)).controlSize(.small).padding(.top, 2)
     }
@@ -1055,7 +1036,7 @@ private struct FloatingPetView: View {
                         }
                         .allowsHitTesting(false)
                 }
-            } else if isOpen {
+            } else if model.detailsOpen {
                 expandedContent.background { card }
             } else {
                 petButton.padding(.top, 4)
@@ -1066,24 +1047,21 @@ private struct FloatingPetView: View {
         // the hit area and can repeatedly trigger enter/exit during resize.
         .contentShape(Rectangle())
         .onHover(perform: onHover)
-        .onExitCommand { model.pinned = false; model.hovered = false; onExpand(false) }
+        .onExitCommand { model.closeDetails(); onExpand(false) }
     }
 
     private func toggleDetails() {
-        if model.revealedFromEdge { model.hovered.toggle() }
-        else { model.pinned.toggle() }
-        onExpand(isOpen)
+        model.detailsOpen.toggle()
+        onExpand(model.detailsOpen)
     }
 
     private var petButtonHint: String {
-        if model.revealedFromEdge {
-            return isOpen
-                ? petText("点击收起详情，移开鼠标后缩回屏幕边缘", "Click to close details. Move the pointer away to tuck at the edge.")
-                : petText("点击小驴查看详情，或拖动小驴调整位置", "Click the donkey for details or drag to move.")
+        if model.detailsOpen && model.revealedFromEdge {
+            return petText("点击收起详情，移开鼠标后缩回屏幕边缘", "Click to close details. Move the pointer away to tuck at the edge.")
         }
-        return model.pinned
-            ? petText("点击取消固定，移开鼠标后收起；可拖动调整位置", "Click to unpin; move the pointer away to collapse. Drag to move.")
-            : petText("点击固定详情，可拖动调整位置", "Click to pin details or drag to move.")
+        return model.detailsOpen
+            ? petText("点击收起详情，或拖动调整位置", "Click to close details or drag to move.")
+            : petText("点击查看详情，或拖动调整位置", "Click to see details or drag to move.")
     }
 
     private var petButton: some View {
@@ -1098,7 +1076,7 @@ private struct FloatingPetView: View {
                         .opacity(model.revealing == nil || reduceMotion ? 1 : 0)
                 }
                 .fixedSize()
-                if !isOpen {
+                if !model.detailsOpen {
                     Text(model.status.text).font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(.primary)
                         .lineLimit(1).minimumScaleFactor(0.8)

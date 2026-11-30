@@ -46,7 +46,7 @@ import SwiftUI
             delegate.apply(try await bridge.dashboard())
             let model = delegate.model
             model.onTogglePause = { [weak delegate] in delegate?.togglePause() }
-            model.pinned = true
+            model.detailsOpen = true
             let view = FloatingPetView(model: model, onExpand: { _ in }, onDrag: { _ in }, onDragEnd: {})
             guard model.status == .recording else { throw Failure.invalidState }
             try pressButton(PetPrimaryAction.pause.title, in: view)
