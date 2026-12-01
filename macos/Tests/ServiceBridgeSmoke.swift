@@ -12,6 +12,9 @@ struct ServiceBridgeSmoke {
                 let first = try await bridge.dashboard()
                 guard first.settings.trackingEnabled, first.collector.state == "connected",
                       first.summary.workHours == 6.9, !first.collector.manualPaused else { throw TestError.failed }
+                guard first.summary.rateChange == -36, let workChange = first.summary.workChange,
+                      abs(workChange.percent + 25) < 1e-8, workChange.date == "2026-12-31" else { throw TestError.failed }
+                try checkWeekendFallback()
                 try await bridge.setPaused(true)
                 let paused = try await bridge.dashboard()
                 guard paused.collector.manualPaused else { throw TestError.failed }
@@ -52,7 +55,8 @@ struct ServiceBridgeSmoke {
                 guard !data.settings.trackingEnabled, data.canEnableTracking else { throw TestError.failed }
             case "source-missing":
                 let data = try await bridge.dashboard()
-                guard !data.settings.trackingEnabled, !data.canEnableTracking else { throw TestError.failed }
+                guard !data.settings.trackingEnabled, !data.canEnableTracking,
+                      data.summary.rateChange == 0, data.summary.workChange == nil else { throw TestError.failed }
             default: throw TestError.failed
             }
             print("OK")
@@ -62,5 +66,23 @@ struct ServiceBridgeSmoke {
             exit(1)
         }
     }
+
+    static func checkWeekendFallback() throws {
+        typealias Summary = ServiceBridge.Dashboard.Summary
+        let thursday = Summary.Day(date: "2026-11-26", dayKind: "workday", workHours: 8, status: "partial", workTimeStatus: "known")
+        let friday = Summary.Day(date: "2026-11-27", dayKind: "paid_holiday", workHours: 4, status: "partial", workTimeStatus: "known")
+        let saturday = Summary.Day(date: "2026-11-28", dayKind: "off", workHours: 2, status: "partial", workTimeStatus: "known")
+        let sunday = Summary.Day(date: "2026-11-29", dayKind: "off", workHours: 0, status: "unknown", workTimeStatus: "unknown")
+        let monday = Summary.Day(date: "2026-11-30", dayKind: "workday", workHours: 10, status: "partial", workTimeStatus: "known")
+        let recent = [friday, saturday, sunday, monday]
+        let summary = Summary(actualRate: 80, theoreticalRate: 100, workHours: 10, deltaPercent: nil,
+                              periodDays: [monday], recentDays: recent, yearDays: [thursday] + recent)
+        guard let comparison = summary.workChange, comparison.date == thursday.date, comparison.percent == 25,
+              let rateChange = summary.rateChange, abs(rateChange + 20) < 1e-8 else { throw TestError.failed }
+        let withoutWorkdays = Summary(actualRate: 80, theoreticalRate: 100, workHours: 10, deltaPercent: -20,
+                                      periodDays: [monday], recentDays: recent, yearDays: nil)
+        guard withoutWorkdays.workChange == nil, withoutWorkdays.rateChange == -20 else { throw TestError.failed }
+    }
+
     enum TestError: Error { case failed }
 }

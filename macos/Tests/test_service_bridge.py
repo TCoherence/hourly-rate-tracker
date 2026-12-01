@@ -79,12 +79,21 @@ class Handler(BaseHTTPRequestHandler):
             if self.server.mode == "script-valid" and not script.exists():
                 script.write_text("#!/bin/sh\nprintf 'connected\\n'\n")
                 script.chmod(0o700)
+            summary = {"actual_rate": 100, "theoretical_rate": 100, "work_hours": 6.9}
+            if self.server.mode == "normal":
+                today = {"date": "2027-01-01", "actual_rate": 80, "work_hours": 6.9, "status": "partial"}
+                summary.update(actual_rate=80, theoretical_rate=125, delta_percent=-36, period_days=[today], heatmap_recent_days=[
+                    {"date": "2026-12-30", "actual_rate": 130, "work_hours": 6, "status": "observed"},
+                    {"date": "2026-12-31", "actual_rate": 100, "work_hours": 9.2, "status": "observed"},
+                    today,
+                    {"date": "2027-01-02", "actual_rate": None, "work_hours": 0, "status": "future"},
+                ])
             return self.reply(200, {
                 "settings": {"tracking_enabled": self.server.tracking_enabled, "theoretical_daily_hours": 8,
                              "currency": "USD", "provider": provider, "service_id": service_id,
                              "status_script_path": str(script)},
                 "collector": {"state": "connected", "manual_paused": self.server.paused, "night_paused": False},
-                "summary": {"actual_rate": 100, "theoretical_rate": 100, "work_hours": 6.9},
+                "summary": summary,
                 "vpn_verification": {"service_id": service_id, "verified": self.server.mode == "verified"},
             })
         self.reply(404, {})

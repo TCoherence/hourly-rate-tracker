@@ -482,8 +482,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
         model.canEnableTracking = false
         model.actualRate = nil
         model.theoreticalRate = nil
+        model.rateChange = nil
         model.workHours = nil
         model.standardHours = nil
+        model.workChange = nil
         model.isBusy = false
         pauseItem?.isEnabled = false
         setMenuState(.unknown, message)
@@ -570,8 +572,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
         }
         model.actualRate = rate(data.summary.actualRate)
         model.theoreticalRate = rate(data.summary.theoreticalRate)
+        model.rateChange = data.summary.rateChange
         model.workHours = data.summary.workHours.isFinite ? String(format: "%.1f", data.summary.workHours) + L(" 小时", " h") : nil
         model.standardHours = settings.theoreticalDailyHours.isFinite ? String(format: "%.1f", settings.theoreticalDailyHours) + L(" 小时", " h") : nil
+        model.workChange = data.summary.workChange
         model.isBusy = false
         if collector.manualPaused {
             pauseItem?.title = settings.trackingEnabled ? L("恢复计时", "Resume Tracking") : L("结束暂停", "End Pause")

@@ -50,9 +50,28 @@ enum PetTrackingStatus: Equatable {
 }
 
 enum PetPrivacyDisplay {
+    struct Comparison {
+        enum Tone { case favorable, unfavorable, neutral }
+        let text: String
+        let tone: Tone
+    }
+
     static func value(_ value: String?, reveal: Bool, status: PetTrackingStatus) -> String {
         if status == .unknown { return "—" }
         return reveal ? (value ?? "—") : "***"
+    }
+
+    static func comparison(_ percent: Double?, reveal: Bool, status: PetTrackingStatus,
+                           higherIsBetter: Bool) -> Comparison? {
+        guard reveal, status != .unknown, let percent, percent.isFinite else { return nil }
+        let locale = Locale(identifier: PetLanguage.isChinese ? "zh-CN" : "en")
+        let text = (percent / 100).formatted(.percent.locale(locale)
+            .precision(.fractionLength(0...1)).sign(strategy: .always(includingZero: false)))
+        let tone: Comparison.Tone
+        if text.hasPrefix("+") { tone = higherIsBetter ? .favorable : .unfavorable }
+        else if text.hasPrefix("-") || text.hasPrefix("−") { tone = higherIsBetter ? .unfavorable : .favorable }
+        else { tone = .neutral }
+        return Comparison(text: text, tone: tone)
     }
 }
 
@@ -160,8 +179,10 @@ enum PetEdgeMotion {
     @Published var status: PetTrackingStatus = .unknown
     @Published var actualRate: String?
     @Published var theoreticalRate: String?
+    @Published var rateChange: Double?
     @Published var workHours: String?
     @Published var standardHours: String?
+    @Published var workChange: (percent: Double, date: String)?
     @Published var isBusy = false
     @Published var isTrackingEnabled = false
     @Published var canEnableTracking = false
@@ -184,6 +205,14 @@ enum PetEdgeMotion {
     var onOpenDashboard: (() -> Void)?
     var onHide: (() -> Void)?
     var onPrivacyChange: ((Bool?, Bool?) -> Void)?
+
+    var visibleRateChange: PetPrivacyDisplay.Comparison? {
+        PetPrivacyDisplay.comparison(rateChange, reveal: showNumbers, status: status, higherIsBetter: true)
+    }
+
+    var visibleWorkChange: PetPrivacyDisplay.Comparison? {
+        PetPrivacyDisplay.comparison(workChange?.percent, reveal: showTime, status: status, higherIsBetter: false)
+    }
 
     func closeDetails() { detailsOpen = false }
 }
@@ -918,6 +947,7 @@ private struct FloatingPetView: View {
     var onHover: (Bool) -> Void = { _ in }
     var onDockClick: () -> Void = {}
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
     private var primaryAction: PetPrimaryAction {
         PetPrimaryAction.resolve(status: model.status, isTrackingEnabled: model.isTrackingEnabled,
                                  canEnableTracking: model.canEnableTracking)
@@ -960,10 +990,18 @@ private struct FloatingPetView: View {
     }
 
     private var expandedDetails: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            metric(petText("实际时薪", "Effective rate"), value: model.actualRate, reveal: model.showNumbers)
+        let rateChange = model.visibleRateChange
+        let workChange = model.visibleWorkChange
+        let workDate = workChange == nil ? nil : model.workChange?.date
+        let workBaseline = workDate.map {
+            petText("与 \($0) 全天工时相比", "Compared with all hours on \($0)")
+        }
+        return VStack(alignment: .leading, spacing: 3) {
+            metric(petText("实际时薪", "Effective rate"), value: model.actualRate, reveal: model.showNumbers,
+                   comparison: rateChange, baseline: petText("较理论时薪", "Compared with the theoretical rate"))
             metric(petText("理论时薪", "Theoretical rate"), value: model.theoreticalRate, reveal: model.showNumbers)
-            metric(petText("实际工时", "Hours worked"), value: model.workHours, reveal: model.showTime)
+            metric(petText("实际工时", "Hours worked"), value: model.workHours, reveal: model.showTime,
+                   comparison: workChange, baseline: workBaseline)
             metric(petText("每日标准工时", "Standard hours"), value: model.standardHours, reveal: model.showTime)
             HStack(spacing: 4) {
                 Button(model.isBusy ? petText("处理中…", "Working…") : primaryAction.compactTitle) {
@@ -985,6 +1023,14 @@ private struct FloatingPetView: View {
                     .disabled(model.onOpenDashboard == nil)
                 Button(petText("隐藏", "Hide")) { model.closeDetails(); model.onHide?() }
                     .disabled(model.onHide == nil)
+                if let workDate {
+                    Spacer(minLength: 4)
+                    let shortDate = workDate.dropFirst(5).replacingOccurrences(of: "-", with: "/")
+                    Text(petText("工时较 \(shortDate)", "Hrs vs \(shortDate)"))
+                        .font(.system(size: 9)).foregroundStyle(.secondary)
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                        .help(workBaseline ?? workDate)
+                }
             }.font(.system(size: 10)).controlSize(.small).padding(.top, 2)
     }
     .padding(.horizontal, 9).padding(.top, model.petOnBottom ? 6 : 0).padding(.bottom, 6)
@@ -1092,12 +1138,33 @@ private struct FloatingPetView: View {
         .overlay(PetMouseCapture(click: toggleDetails, drag: onDrag, endDrag: onDragEnd))
     }
 
-    private func metric(_ title: String, value: String?, reveal: Bool) -> some View {
-        HStack {
+    private func comparisonColor(_ tone: PetPrivacyDisplay.Comparison.Tone) -> Color {
+        switch tone {
+        case .favorable:
+            return colorScheme == .dark ? Color(red: 0.64, green: 0.83, blue: 0.66) : Color(red: 0.22, green: 0.43, blue: 0.27)
+        case .unfavorable:
+            return colorScheme == .dark ? Color(red: 1, green: 0.62, blue: 0.55) : Color(red: 0.69, green: 0.22, blue: 0.17)
+        case .neutral: return .secondary
+        }
+    }
+
+    private func metric(_ title: String, value: String?, reveal: Bool,
+                        comparison: PetPrivacyDisplay.Comparison? = nil, baseline: String? = nil) -> some View {
+        HStack(spacing: 4) {
             Text(title).foregroundStyle(.secondary)
+                .lineLimit(1)
             Spacer(minLength: 4)
+            if let comparison, let baseline {
+                Text(comparison.text)
+                    .font(.system(size: 9, weight: .semibold)).monospacedDigit()
+                    .foregroundStyle(comparisonColor(comparison.tone))
+                    .lineLimit(1)
+                    .help(baseline)
+                    .accessibilityLabel(Text(baseline + " " + comparison.text))
+            }
             Text(PetPrivacyDisplay.value(value, reveal: reveal, status: model.status))
                 .fontWeight(.medium).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.8)
         }.font(.system(size: 10.5))
     }
 }
