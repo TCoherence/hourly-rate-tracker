@@ -182,7 +182,7 @@ enum PetEdgeMotion {
     @Published var rateChange: Double?
     @Published var workHours: String?
     @Published var standardHours: String?
-    @Published var workChange: (percent: Double, date: String)?
+    @Published var workChange: Double?
     @Published var isBusy = false
     @Published var isTrackingEnabled = false
     @Published var canEnableTracking = false
@@ -211,7 +211,7 @@ enum PetEdgeMotion {
     }
 
     var visibleWorkChange: PetPrivacyDisplay.Comparison? {
-        PetPrivacyDisplay.comparison(workChange?.percent, reveal: showTime, status: status, higherIsBetter: false)
+        PetPrivacyDisplay.comparison(workChange, reveal: showTime, status: status, higherIsBetter: false)
     }
 
     func closeDetails() { detailsOpen = false }
@@ -992,16 +992,12 @@ private struct FloatingPetView: View {
     private var expandedDetails: some View {
         let rateChange = model.visibleRateChange
         let workChange = model.visibleWorkChange
-        let workDate = workChange == nil ? nil : model.workChange?.date
-        let workBaseline = workDate.map {
-            petText("与 \($0) 全天工时相比", "Compared with all hours on \($0)")
-        }
         return VStack(alignment: .leading, spacing: 3) {
             metric(petText("实际时薪", "Effective rate"), value: model.actualRate, reveal: model.showNumbers,
                    comparison: rateChange, baseline: petText("较理论时薪", "Compared with the theoretical rate"))
             metric(petText("理论时薪", "Theoretical rate"), value: model.theoreticalRate, reveal: model.showNumbers)
             metric(petText("实际工时", "Hours worked"), value: model.workHours, reveal: model.showTime,
-                   comparison: workChange, baseline: workBaseline)
+                   comparison: workChange, baseline: petText("较每日标准工时", "Compared with standard daily hours"))
             metric(petText("每日标准工时", "Standard hours"), value: model.standardHours, reveal: model.showTime)
             HStack(spacing: 4) {
                 Button(model.isBusy ? petText("处理中…", "Working…") : primaryAction.compactTitle) {
@@ -1023,13 +1019,11 @@ private struct FloatingPetView: View {
                     .disabled(model.onOpenDashboard == nil)
                 Button(petText("隐藏", "Hide")) { model.closeDetails(); model.onHide?() }
                     .disabled(model.onHide == nil)
-                if let workDate {
+                if rateChange != nil || workChange != nil {
                     Spacer(minLength: 4)
-                    let shortDate = workDate.dropFirst(5).replacingOccurrences(of: "-", with: "/")
-                    Text(petText("工时较 \(shortDate)", "Hrs vs \(shortDate)"))
+                    Text(petText("较理论基准", "vs baseline"))
                         .font(.system(size: 9)).foregroundStyle(.secondary)
                         .lineLimit(1).minimumScaleFactor(0.8)
-                        .help(workBaseline ?? workDate)
                 }
             }.font(.system(size: 10)).controlSize(.small).padding(.top, 2)
     }

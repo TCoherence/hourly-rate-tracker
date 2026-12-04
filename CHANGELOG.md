@@ -4,8 +4,8 @@
 
 ## 未发布 / Unreleased
 
-- Mac 浮窗显示实际时薪较理论时薪的差值。今日工时优先与昨天全天比较，缺少可比数据时回退到最近有工时记录的工作日，并显示比较日期。两项各自跟随对应的显示开关。
-- The Mac widget compares effective pay with the theoretical rate. Hours are compared with yesterday or the latest workday with recorded hours, and the widget shows the comparison date. Each percentage follows its own visibility setting.
+- Mac 浮窗比较实际时薪和理论时薪、今日实际工时和设置中的每日标准工时。两项差值各自跟随对应的显示开关。
+- The Mac widget compares effective pay with the theoretical rate and today's hours with the configured standard daily hours. Each percentage follows its own visibility setting.
 
 ## 0.2.1 · 本机预览 / Local preview
 

@@ -19,7 +19,7 @@ import Foundation
 
         PetLanguage.setPreference("en")
         model.rateChange = 25
-        model.workChange = (25, "2026-11-27")
+        model.workChange = 17.5
         model.status = .recording
         model.showNumbers = true
         precondition(model.visibleRateChange?.text == "+25%" && model.visibleRateChange?.tone == .favorable)
@@ -27,15 +27,15 @@ import Foundation
         model.showNumbers = false
         model.showTime = true
         precondition(model.visibleRateChange == nil)
-        precondition(model.visibleWorkChange?.text == "+25%" && model.visibleWorkChange?.tone == .unfavorable)
-        model.workChange = (-12.5, "2026-11-27")
+        precondition(model.visibleWorkChange?.text == "+17.5%" && model.visibleWorkChange?.tone == .unfavorable)
+        model.workChange = -12.5
         precondition(model.visibleWorkChange?.text == "-12.5%" && model.visibleWorkChange?.tone == .favorable)
-        model.workChange = (0, "2026-11-27")
+        model.workChange = 0
         precondition(model.visibleWorkChange?.text == "0%" && model.visibleWorkChange?.tone == .neutral)
         model.status = .unknown
         precondition(model.visibleWorkChange == nil)
         model.status = .recording
-        model.workChange = (.infinity, "2026-11-27")
+        model.workChange = .infinity
         precondition(model.visibleWorkChange == nil)
         model.showTime = false
         PetLanguage.setPreference("system")

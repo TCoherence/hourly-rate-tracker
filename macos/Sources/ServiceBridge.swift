@@ -65,23 +65,17 @@ final class ServiceBridge: NSObject, URLSessionTaskDelegate {
         }
         struct Summary: Decodable {
             struct Day: Decodable {
-                let date: String
-                let dayKind: String?
-                let workHours: Double
                 let status: String?
                 let workTimeStatus: String?
 
                 enum CodingKeys: String, CodingKey {
-                    case date, status
-                    case dayKind = "day_kind"
-                    case workHours = "work_hours"
+                    case status
                     case workTimeStatus = "work_time_status"
                 }
 
-                var recordedWorkHours: Double? {
-                    guard workHours > 0 || status == "observed" || status == "partial"
-                            || workTimeStatus == "known" || workTimeStatus == "paused" else { return nil }
-                    return workHours
+                var hasKnownWorkHours: Bool {
+                    status == "observed" || status == "partial"
+                        || workTimeStatus == "known" || workTimeStatus == "paused"
                 }
             }
 
@@ -90,8 +84,6 @@ final class ServiceBridge: NSObject, URLSessionTaskDelegate {
             let workHours: Double
             let deltaPercent: Double?
             let periodDays: [Day]?
-            let recentDays: [Day]?
-            let yearDays: [Day]?
 
             enum CodingKeys: String, CodingKey {
                 case actualRate = "actual_rate"
@@ -99,31 +91,15 @@ final class ServiceBridge: NSObject, URLSessionTaskDelegate {
                 case workHours = "work_hours"
                 case deltaPercent = "delta_percent"
                 case periodDays = "period_days"
-                case recentDays = "heatmap_recent_days"
-                case yearDays = "days"
             }
 
             var rateChange: Double? {
                 deltaPercent ?? Self.change(actualRate, from: theoreticalRate)
             }
 
-            var workChange: (percent: Double, date: String)? {
-                guard let today = periodDays?.last, let hours = today.recordedWorkHours else { return nil }
-                // Both calendars contain consecutive dates in the configured
-                // time zone. The recent calendar includes the previous year.
-                let calendar = recentDays ?? yearDays ?? []
-                if let index = calendar.firstIndex(where: { $0.date == today.date }), index > 0 {
-                    let yesterday = calendar[index - 1]
-                    if let percent = Self.change(hours, from: yesterday.recordedWorkHours) {
-                        return (percent, yesterday.date)
-                    }
-                }
-                func isRecordedWorkday(_ day: Day) -> Bool {
-                    day.date < today.date && day.dayKind == "workday" && day.workHours.isFinite && day.workHours > 0
-                }
-                guard let previous = calendar.last(where: isRecordedWorkday) ?? yearDays?.last(where: isRecordedWorkday),
-                      let percent = Self.change(hours, from: previous.workHours) else { return nil }
-                return (percent, previous.date)
+            func workChange(from standardHours: Double) -> Double? {
+                guard workHours > 0 || periodDays?.last?.hasKnownWorkHours == true else { return nil }
+                return Self.change(workHours, from: standardHours)
             }
 
             private static func change(_ value: Double?, from baseline: Double?) -> Double? {

@@ -79,10 +79,10 @@ class Handler(BaseHTTPRequestHandler):
             if self.server.mode == "script-valid" and not script.exists():
                 script.write_text("#!/bin/sh\nprintf 'connected\\n'\n")
                 script.chmod(0o700)
-            summary = {"actual_rate": 100, "theoretical_rate": 100, "work_hours": 6.9}
+            summary = {"actual_rate": 100, "theoretical_rate": 100, "work_hours": 0}
             if self.server.mode == "normal":
                 today = {"date": "2027-01-01", "actual_rate": 80, "work_hours": 6.9, "status": "partial"}
-                summary.update(actual_rate=80, theoretical_rate=125, delta_percent=-36, period_days=[today], heatmap_recent_days=[
+                summary.update(actual_rate=80, theoretical_rate=125, work_hours=6.9, delta_percent=-36, period_days=[today], heatmap_recent_days=[
                     {"date": "2026-12-30", "actual_rate": 130, "work_hours": 6, "status": "observed"},
                     {"date": "2026-12-31", "actual_rate": 100, "work_hours": 9.2, "status": "observed"},
                     today,
