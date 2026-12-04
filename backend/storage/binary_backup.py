@@ -6,8 +6,9 @@ import os
 from pathlib import Path
 import sqlite3
 import tempfile
+import time
 
-from exporting import json_backup, validate_backup
+from backend.storage.exporting import json_backup, validate_backup
 
 # Large enough for decades of normal sampling; prevents a malformed upload
 # from filling the disk without an explicit future format change.
@@ -139,35 +140,29 @@ def validate_sqlite_backup(source, store, now):
     return safe
 
 
-def restore_sqlite_file(app, uploaded):
-    """Restore under the collector lock; first persist an online rollback copy."""
+def restore_sqlite_file(store, uploaded):
+    """Replace the database under the caller's collector and store locks, with a rollback copy."""
     # uploaded is an app-owned temporary file, never a user-supplied path.
     if uploaded.stat().st_size > MAX_SQLITE_BYTES:
         raise ValueError("SQLite 备份超过 2 GiB。")
     source = sqlite3.connect(str(uploaded))
     try:
-        with app.lock, app.store.lock:
-            safe = validate_sqlite_backup(source, app.store, __import__('time').time())
-            rollback = snapshot_file(app.store, "before-restore-")
-            # Sanitize this private copy before it becomes the live database.
-            with source:
-                source.execute("DELETE FROM meta")
-                source.executemany("INSERT INTO meta(key,value) VALUES(?,?)", [
-                    ("settings", json.dumps(safe["settings"], ensure_ascii=False, allow_nan=False)),
-                    ("published_seq", json.dumps(safe["metadata"]["published_seq"])),
-                    ("last_synced_at", json.dumps(safe["metadata"]["last_synced_at"]))])
-                source.execute("UPDATE sleep_intervals SET abandoned=1 WHERE end IS NULL")
-                # sqlite_sequence is internal and excluded from schema checks.
-                # Never trust a crafted sequence value from an uploaded backup.
-                source.execute("DELETE FROM sqlite_sequence")
-                source.execute("INSERT INTO sqlite_sequence(name,seq) VALUES('observations',?)", (safe["max_observation_id"],))
-            source.backup(app.store.db)
-            app.reset_screen_tracker()
-            app.state, app.message, app.last_checked = "disabled", "数据已恢复，采集已暂停", None
-            app._collector_provider = safe["settings"]["provider"]
-            app.collector_wake.set()
-            with app.cache_lock:
-                app.cache.clear()
-            return {"ok": True, "rollback_path": str(rollback), "tracking_enabled": False}
+        safe = validate_sqlite_backup(source, store, time.time())
+        rollback = snapshot_file(store, "before-restore-")
+        # Sanitize this private copy before it becomes the live database.
+        with source:
+            source.execute("DELETE FROM meta")
+            source.executemany("INSERT INTO meta(key,value) VALUES(?,?)", [
+                ("settings", json.dumps(safe["settings"], ensure_ascii=False, allow_nan=False)),
+                ("published_seq", json.dumps(safe["metadata"]["published_seq"])),
+                ("last_synced_at", json.dumps(safe["metadata"]["last_synced_at"]))])
+            source.execute("UPDATE sleep_intervals SET abandoned=1 WHERE end IS NULL")
+            # sqlite_sequence is internal and excluded from schema checks.
+            # Never trust a crafted sequence value from an uploaded backup.
+            source.execute("DELETE FROM sqlite_sequence")
+            source.execute("INSERT INTO sqlite_sequence(name,seq) VALUES('observations',?)", (safe["max_observation_id"],))
+        source.backup(store.db)
+        result = {"ok": True, "rollback_path": str(rollback), "tracking_enabled": False}
+        return result, safe["settings"]["provider"]
     finally:
         source.close()

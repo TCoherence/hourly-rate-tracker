@@ -7,7 +7,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from core import summarize
+from backend.domain.core import summarize
 
 
 ZONE = ZoneInfo("America/Los_Angeles")

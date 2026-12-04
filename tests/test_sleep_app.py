@@ -13,7 +13,8 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from app import Application, LocalServer, handler_for
+from backend.application import Application
+from backend.http import LocalServer, handler_for
 
 NOW = datetime(2037, 11, 12, 22, tzinfo=ZoneInfo("America/Los_Angeles")).timestamp()
 
@@ -45,17 +46,17 @@ class SleepApplicationTests(unittest.TestCase):
         self.directory.cleanup()
 
     def test_native_callback_only_queues_and_records_fresh_pre_sleep_state(self):
-        self.app.state, self.app.last_checked = "connected", NOW - 10
+        self.app.collector.state, self.app.collector.last_checked = "connected", NOW - 10
         original = self.app.store.db_path.read_bytes()
-        self.app.on_power_event("sleep", NOW)
+        self.app.collector.on_power_event("sleep", NOW)
         self.assertEqual(original, self.app.store.db_path.read_bytes())
-        self.app.state, self.app.last_checked = "disconnected", NOW + 3600
-        self.app.on_power_event("wake", NOW + 3600)
-        self.assertTrue(self.app.process_power_events())
+        self.app.collector.state, self.app.collector.last_checked = "disconnected", NOW + 3600
+        self.app.collector.on_power_event("wake", NOW + 3600)
+        self.assertTrue(self.app.collector.process_power_events())
         interval = self.app.store.sleep_intervals()[0]
         self.assertEqual((interval["start"], interval["end"], interval["state"], interval["last_sample_ts"]),
                          (NOW, NOW + 3600, "connected", NOW - 10))
-        self.assertFalse(self.app.system_sleeping)
+        self.assertFalse(self.app.collector.system_sleeping)
 
     def test_toggle_recalculates_same_minute_without_touching_observations_or_demo(self):
         self.app.store.save_settings({"pause_on_sleep": True})
@@ -65,24 +66,24 @@ class SleepApplicationTests(unittest.TestCase):
         self.app.store.begin_sleep(NOW - 3600, "connected", NOW - 3600)
         self.app.store.end_sleep(NOW)
         original = self.app.store.published_samples()
-        with patch("app.time.time", return_value=NOW):
+        with patch("time.time", return_value=NOW):
             paused = self.app.dashboard("today")["summary"]
             demo = self.app.dashboard("today", demo=True)["summary"]
             self.assertEqual(paused["work_hours"], 0)
-            self.app.settings({"pause_on_sleep": False})
+            self.app.collector.settings({"pause_on_sleep": False})
             counted = self.app.dashboard("today")["summary"]
             self.assertEqual(counted["work_hours"], 1)
             self.assertEqual(counted["sleep_estimated_hours"], 1)
             self.assertEqual(self.app.dashboard("today", demo=True)["summary"], demo)
-            self.app.settings({"pause_on_sleep": True})
+            self.app.collector.settings({"pause_on_sleep": True})
             self.assertEqual(self.app.dashboard("today")["summary"]["work_hours"], 0)
         self.assertEqual(self.app.store.published_samples(), original)
 
     def test_switching_provider_during_sleep_does_not_estimate_across_settings(self):
         self.app.store.begin_sleep(NOW - 3600, "connected", NOW - 3600)
-        self.app.settings({"tracking_enabled": False})
-        self.app.on_power_event("wake", NOW)
-        self.app.process_power_events()
+        self.app.collector.settings({"tracking_enabled": False})
+        self.app.collector.on_power_event("wake", NOW)
+        self.app.collector.process_power_events()
         self.assertEqual(self.app.store.sleep_intervals(), [])
 
     def test_wake_interrupts_long_poll_wait_and_resumes_sampling_without_page(self):
@@ -101,47 +102,47 @@ class SleepApplicationTests(unittest.TestCase):
             slept.set()
             return result
 
-        self.app.detector = detector
+        self.app.collector.detector = detector
         self.app.store.begin_sleep(NOW, "connected", NOW)
-        with patch("app.POLL_SECONDS", 3600), patch.object(self.app.store, "begin_sleep", side_effect=begin):
-            self.app.start()
+        with patch("backend.tracking.collector.POLL_SECONDS", 3600), patch.object(self.app.store, "begin_sleep", side_effect=begin):
+            self.app.collector.start()
             self.assertTrue(sampled.wait(2))
             self.assertEqual(self.app.store.sleep_intervals(), [])  # prior process's open interval
             sampled.clear()
-            self.app.on_power_event("sleep", time.time())
+            self.app.collector.on_power_event("sleep", time.time())
             self.assertTrue(slept.wait(2))
             self.assertEqual(len(calls), 1)
-            self.app.on_power_event("wake", time.time())
+            self.app.collector.on_power_event("wake", time.time())
             self.assertTrue(sampled.wait(2))
             self.assertEqual(len(calls), 2)
-            self.assertFalse(self.app.system_sleeping)
+            self.assertFalse(self.app.collector.system_sleeping)
             self.assertIsNotNone(self.app.store.sleep_intervals()[0]["end"])
-        self.app.stop_event.set()
-        self.app.collector_wake.set()
-        self.app.thread.join(2)
+        self.app.collector.stop_event.set()
+        self.app.collector.collector_wake.set()
+        self.app.collector.thread.join(2)
 
     def test_listener_error_is_visible_but_does_not_disable_vpn_sampling(self):
-        self.app.power_monitor.status = "running"
-        self.app.power_monitor.error = "系统睡眠事件处理失败"
-        self.app.safe_sample()
-        self.assertEqual(self.app.state, "connected")
-        self.assertFalse(self.app.power_status()["available"])
-        self.assertIn("失败", self.app.power_status()["message"])
+        self.app.collector.power_monitor.status = "running"
+        self.app.collector.power_monitor.error = "系统睡眠事件处理失败"
+        self.app.collector.safe_sample()
+        self.assertEqual(self.app.collector.state, "connected")
+        self.assertFalse(self.app.collector.power_status()["available"])
+        self.assertIn("失败", self.app.collector.power_status()["message"])
 
     def test_listener_failure_while_sleeping_does_not_leave_sampling_paused(self):
         self.app.store.begin_sleep(NOW, "connected", NOW)
-        self.app.system_sleeping = True
-        self.app.power_monitor.status = "unavailable"
-        self.assertTrue(self.app.recover_power_monitor())
-        self.assertFalse(self.app.system_sleeping)
+        self.app.collector.system_sleeping = True
+        self.app.collector.power_monitor.status = "unavailable"
+        self.assertTrue(self.app.collector.recover_power_monitor())
+        self.assertFalse(self.app.collector.system_sleeping)
         self.assertEqual(self.app.store.sleep_intervals(), [])
-        self.app.safe_sample()
-        self.assertEqual(self.app.state, "connected")
-        self.assertFalse(self.app.power_status()["available"])
+        self.app.collector.safe_sample()
+        self.assertEqual(self.app.collector.state, "connected")
+        self.assertFalse(self.app.collector.power_status()["available"])
 
     def test_sleep_before_first_vpn_check_uses_unknown_not_disabled(self):
-        self.app.on_power_event("sleep", NOW)
-        self.app.process_power_events()
+        self.app.collector.on_power_event("sleep", NOW)
+        self.app.collector.process_power_events()
         self.assertEqual(self.app.store.sleep_intervals()[0]["state"], "unknown")
 
     def test_power_log_uses_event_time_and_never_exposes_extra_fields(self):
@@ -149,7 +150,7 @@ class SleepApplicationTests(unittest.TestCase):
                 "occurred_at": "2037-11-12T21:00:00-08:00", "message": "Mac 进入睡眠", "secret": "hidden"}
         (self.app.store.path / "service.log").write_text(
             "2037-11-12T22:00:00-0800 " + json.dumps(line) + "\n")
-        entry = self.app.status_log()["entries"][0]
+        entry = self.app.collector.status_log()["entries"][0]
         self.assertEqual(entry["timestamp"], line["occurred_at"])
         self.assertEqual(entry["state"], "sleep")
         self.assertNotIn("secret", entry)

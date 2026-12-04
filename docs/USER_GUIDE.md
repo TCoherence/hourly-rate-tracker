@@ -204,18 +204,17 @@ node --test tests/*.cjs
 
 后续菜单栏 Mac app 的准备范围见 [MAC_APP_PLAN.md](../MAC_APP_PLAN.md)。当前仍使用脚本和浏览器，没有安装包；登录启动项为可选设置。
 
-- `app.py`：本机服务、后台采样、定时发布和访问控制。
-- `vpn.py`：只读状态适配；不执行连接、断开或修改 VPN 配置。
-- `power.py`：通过 macOS IOKit 监听系统睡眠与唤醒，不修改系统电源设置。
-- `screen_monitor.py` / `screen_alerts.py`：读取显示器休眠状态并生成本机待确认提醒，不更改工时。
-- `store.py`：本机记录、设置和发布水位。
-- `core.py`：时薪与覆盖计算。
+- `backend/http.py`：本机接口和访问控制。
+- `backend/tracking/`：只读 VPN 检测、睡眠与熄屏事件、采样和定时发布。
+- `backend/storage/`：本机记录、设置、备份和进程锁。
+- `backend/domain/`：工时、时薪与日历计算。
 - `static/`：完全本地的页面资源。
-- `launcher.py`：后台启动、停止与打开本机入口。
-- `autostart.py`：用户级 macOS 登录启动项的配置和状态检查。
-- `instance.py`：按数据目录隔离的进程锁，避免重复采集与凭据覆盖。
+- `app.py`、`launcher.py`、`data_directory.py`：本机服务、启停与数据工具的兼容入口。
+- `backend/autostart.py`：用户级 macOS 登录启动项的配置和状态检查。
 - `view-logs.command`：查看默认数据目录的实时状态日志。
 - `tests/`：仅用虚构数据的自动验证。
+
+详细目录树见[架构说明](ARCHITECTURE.md)。
 
 
 ## 数据目录迁移

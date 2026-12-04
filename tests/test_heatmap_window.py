@@ -7,7 +7,7 @@ import unittest
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from core import summarize
+from backend.domain.core import summarize
 
 ZONE = ZoneInfo("America/Los_Angeles")
 SETTINGS = {"annual_salary": 208800, "timezone": str(ZONE), "workdays": [0, 1, 2, 3, 4]}

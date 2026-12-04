@@ -5,9 +5,9 @@ from unittest import TestCase
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
-from app import Application
-from core import summarize
-from exporting import serialize_backup, validate_backup
+from backend.application import Application
+from backend.domain.core import summarize
+from backend.storage.exporting import serialize_backup, validate_backup
 import json
 
 ZONE = ZoneInfo('America/Los_Angeles')
@@ -34,7 +34,7 @@ class TodayCorrectionTests(TestCase):
         for p in points(at(9), at(10)):
             self.app.store.record(p['ts'], p['state'])
         self.app.store.sync(at(10))
-        with patch('app.time.time', return_value=at(10,0,23)):
+        with patch('time.time', return_value=at(10,0,23)):
             snapshot = self.app.history_day(DAY)
         split = [{'start':'09:00','end':'09:30'}, {'start':'09:30','end':'10:00'}]
         self.app.store.save_manual_entries([correction(snapshot['edit_cutoff'], snapshot['edit_revision'], split)], now=at(10,0,23))
@@ -44,7 +44,7 @@ class TodayCorrectionTests(TestCase):
         self.app.close()
         self.app = Application(self.temp.name, detector=lambda _:('disabled','test'))
         for now in (at(11,0,23), at(1,day=15)):
-            with patch('app.time.time', return_value=now):
+            with patch('time.time', return_value=now):
                 detail = self.app.history_day(DAY)
             self.assertEqual(detail['manual_entry']['intervals'], split)
             self.assertEqual(detail['editable_intervals'], [
@@ -62,7 +62,7 @@ class TodayCorrectionTests(TestCase):
         for p in points(at(9), at(12)):
             self.app.store.record(p['ts'], p['state'])
         self.app.store.sync(at(12))
-        with patch('app.time.time', return_value=at(10,0,23)):
+        with patch('time.time', return_value=at(10,0,23)):
             snapshot = self.app.history_day(DAY)
         self.assertEqual(snapshot['edit_cutoff'], at(10))
         self.assertEqual(snapshot['editable_intervals'], [{'start':'09:00','end':'10:00'}])
@@ -112,7 +112,7 @@ class TodayCorrectionTests(TestCase):
         self.app.store.sync(at(9,59,30))
         for p in points(at(9,59,45), at(10,2)):
             self.app.store.record(p['ts'], p['state'])
-        with patch('app.time.time', return_value=at(10,2,30)):
+        with patch('time.time', return_value=at(10,2,30)):
             snapshot = self.app.history_day(DAY)
         self.assertEqual(snapshot['edit_cutoff'], at(9,59))
         self.assertEqual(snapshot['editable_intervals'], [{'start':'09:00','end':'09:59'}])
@@ -129,7 +129,7 @@ class TodayCorrectionTests(TestCase):
         for p in points(at(9), at(10)):
             self.app.store.record(p['ts'], p['state'])
         self.app.store.sync(at(10))
-        with patch('app.time.time', return_value=at(12,0,23)):
+        with patch('time.time', return_value=at(12,0,23)):
             snapshot = self.app.history_day(DAY)
             self.assertEqual(snapshot['edit_cutoff'], at(10))
             self.assertIs(snapshot['present_manual_tail_supported'], True)
@@ -153,7 +153,7 @@ class TodayCorrectionTests(TestCase):
         work = [p for p in result['segments'] if p['start'].startswith(DAY + 'T11:00')]
         self.assertEqual(work[0]['state'], 'connected')
         self.assertEqual(len(self.app.store.published_samples()), len(points(at(9), at(10))))
-        with patch('app.time.time', return_value=at(12,15,23)):
+        with patch('time.time', return_value=at(12,15,23)):
             later = self.app.history_day(DAY)
         self.assertIs(later['manual_entry']['present_closed'], True)
         self.assertEqual(later['protected_tail_intervals'], [{'start':'11:00','end':'12:00'}])
@@ -168,7 +168,7 @@ class TodayCorrectionTests(TestCase):
             try:
                 restored.store.restore_snapshot(restored_snapshot)
                 self.assertEqual(restored.store.manual_entries()[0], saved)
-                with patch('app.time.time', return_value=at(12,0,23)):
+                with patch('time.time', return_value=at(12,0,23)):
                     restored_result = restored.history_day(DAY)
                 self.assertEqual(restored_result['segments'], result['segments'])
             finally:
@@ -178,13 +178,13 @@ class TodayCorrectionTests(TestCase):
         for p in points(at(9), at(10)):
             self.app.store.record(p['ts'], p['state'])
         self.app.store.sync(at(10))
-        with patch('app.time.time', return_value=at(12,0,23)):
+        with patch('time.time', return_value=at(12,0,23)):
             snapshot = self.app.history_day(DAY)
             first = correction(snapshot['edit_cutoff'], snapshot['edit_revision'], [
                 {'start':'09:00','end':'10:00'}, {'start':'11:00','end':'12:00'}])
             first['present_end'] = '12:00'
             self.app.save_manual_entries([first])
-        with patch('app.time.time', return_value=at(13,0,23)):
+        with patch('time.time', return_value=at(13,0,23)):
             revision = self.app.store.manual_revision(DAY)
             second = correction(at(10), revision, [
                 {'start':'09:00','end':'10:00'}, {'start':'12:30','end':'13:00'}])
@@ -192,14 +192,14 @@ class TodayCorrectionTests(TestCase):
             self.app.save_manual_entries([second])
         self.assertEqual(self.app.store.manual_entries()[0]['tail_intervals'], [
             {'start':'11:00','end':'12:00'}, {'start':'12:30','end':'13:00'}])
-        with patch('app.time.time', return_value=at(13,0,23)):
+        with patch('time.time', return_value=at(13,0,23)):
             reopened = self.app.history_day(DAY)
         self.assertEqual(reopened['protected_tail_intervals'], [
             {'start':'11:00','end':'12:00'}, {'start':'12:30','end':'13:00'}])
         for p in points(at(13,30), at(14)):
             self.app.store.record(p['ts'], p['state'])
         self.app.store.sync(at(14))
-        with patch('app.time.time', return_value=at(14,0,23)):
+        with patch('time.time', return_value=at(14,0,23)):
             detail = self.app.history_day(DAY)
         self.assertTrue(any(part['start'][11:16] == '13:30' and part['state'] == 'connected'
                             for part in detail['segments']))
@@ -211,7 +211,7 @@ class TodayCorrectionTests(TestCase):
         for p in points(at(9), at(10)):
             self.app.store.record(p['ts'], p['state'])
         self.app.store.sync(at(10))
-        with patch('app.time.time', return_value=at(12,0,23)):
+        with patch('time.time', return_value=at(12,0,23)):
             snapshot = self.app.history_day(DAY)
             item = correction(snapshot['edit_cutoff'], snapshot['edit_revision'], [
                 {'start':'09:00','end':'10:00'}, {'start':'11:00','end':'12:00'}])
@@ -228,13 +228,13 @@ class TodayCorrectionTests(TestCase):
             item = correction(at(10), rev, [{'start':'09:00','end':end}])
             item['present_end'] = marker
             return item
-        with patch('app.time.time', return_value=at(12,0,23)):
+        with patch('time.time', return_value=at(12,0,23)):
             for bad in (candidate('12:01','12:01'), candidate('12:00','11:59'),
                         candidate('10:00','10:00')):
                 with self.assertRaises(ValueError):
                     self.app.save_manual_entries([bad])
             # Simulate tracking becoming active after the editor read its snapshot.
-            with patch.object(self.app, 'active_tracking', return_value={'locked_from_ts':at(11)}):
+            with patch.object(self.app.collector, 'active_tracking', return_value={'locked_from_ts':at(11)}):
                 with self.assertRaisesRegex(ValueError, '状态已变化'):
                     self.app.save_manual_entries([candidate()])
         self.assertEqual(self.app.store.manual_entries(), [])
@@ -245,18 +245,18 @@ class TodayCorrectionTests(TestCase):
         item = correction(at(10), self.app.store.manual_revision(DAY), [{'start':'09:00','end':'12:00'}])
         item['present_end'] = '12:00'
         now = at(12,0,23)
-        with patch('app.time.time', return_value=now):
+        with patch('time.time', return_value=now):
             for state, checked in [('unknown', now), ('disconnected', at(11,0)), ('connected', now)]:
-                self.app.state, self.app.last_checked = state, checked
+                self.app.collector.state, self.app.collector.last_checked = state, checked
                 with self.subTest(state=state, checked=checked):
                     with self.assertRaisesRegex(ValueError, '状态已变化'):
                         self.app.save_manual_entries([item])
-            self.app.state, self.app.last_checked = 'disconnected', now
-            self.app.system_sleeping = True
+            self.app.collector.state, self.app.collector.last_checked = 'disconnected', now
+            self.app.collector.system_sleeping = True
             with self.assertRaisesRegex(ValueError, '状态已变化'):
                 self.app.save_manual_entries([item])
-            self.app.system_sleeping = False
-            self.app.power_events.put(('sleep', now, 'disconnected', now))
+            self.app.collector.system_sleeping = False
+            self.app.collector.power_events.put(('sleep', now, 'disconnected', now))
             with self.assertRaisesRegex(ValueError, '状态已变化'):
                 self.app.save_manual_entries([item])
         self.assertEqual(self.app.store.manual_entries(), [])
@@ -271,11 +271,11 @@ class TodayCorrectionTests(TestCase):
                                              'tracking_enabled':True, 'night_pause_enabled':False,
                                              'manual_pauses':[{'start':at(11), 'end':None}] if paused else []})
                     now = at(12,0,23)
-                    app.state = 'unknown' if paused else 'disconnected'
-                    app.last_checked = at(11) if paused else now
+                    app.collector.state = 'unknown' if paused else 'disconnected'
+                    app.collector.last_checked = at(11) if paused else now
                     item = correction(at(10), app.store.manual_revision(DAY), [{'start':'09:00','end':'12:00'}])
                     item['present_end'] = '12:00'
-                    with patch('app.time.time', return_value=now):
+                    with patch('time.time', return_value=now):
                         app.save_manual_entries([item])
                     self.assertEqual(app.store.manual_entries()[0]['tail_intervals'], [{'start':'10:00','end':'12:00'}])
                 finally:
@@ -286,12 +286,12 @@ class TodayCorrectionTests(TestCase):
         original_save = self.app.store.save_manual_entries
         def interrupted(entries, now=None, precommit=None):
             def inject_event():
-                self.app.on_power_event('sleep', at(12,0,5))
+                self.app.collector.on_power_event('sleep', at(12,0,5))
                 precommit()
             return original_save(entries, now=now, precommit=inject_event)
         item = correction(at(10), self.app.store.manual_revision(DAY), [{'start':'09:00','end':'12:00'}])
         item['present_end'] = '12:00'
-        with patch('app.time.time', return_value=now), patch.object(self.app.store, 'save_manual_entries', side_effect=interrupted):
+        with patch('time.time', return_value=now), patch.object(self.app.store, 'save_manual_entries', side_effect=interrupted):
             with self.assertRaisesRegex(ValueError, '状态已变化'):
                 self.app.save_manual_entries([item])
         self.assertEqual(self.app.store.manual_entries(), [])
@@ -300,7 +300,7 @@ class TodayCorrectionTests(TestCase):
         for p in points(at(9), at(10)):
             self.app.store.record(p['ts'], p['state'])
         self.app.store.sync(at(10))
-        with patch('app.time.time', return_value=at(12,0,23)):
+        with patch('time.time', return_value=at(12,0,23)):
             snapshot = self.app.history_day(DAY)
             item = correction(snapshot['edit_cutoff'], snapshot['edit_revision'], [{'start':'09:00','end':'10:00'}])
             item['present_closed'] = True
@@ -315,14 +315,14 @@ class TodayCorrectionTests(TestCase):
             copy = Application(directory, detector=lambda _:('disabled','test'))
             try:
                 copy.store.restore_snapshot(restored)
-                with patch('app.time.time', return_value=at(12,0,23)):
+                with patch('time.time', return_value=at(12,0,23)):
                     self.assertIs(copy.history_day(DAY)['manual_entry']['present_closed'], True)
             finally:
                 copy.close()
 
     def test_present_closed_must_be_boolean_and_can_preserve_fixed_tail(self):
         revision = self.app.store.manual_revision(DAY)
-        with patch('app.time.time', return_value=at(12,0,23)):
+        with patch('time.time', return_value=at(12,0,23)):
             item = correction(at(10), revision, [{'start':'09:00','end':'10:00'}])
             item['present_closed'] = 'yes'
             with self.assertRaises(ValueError):
@@ -336,15 +336,15 @@ class TodayCorrectionTests(TestCase):
             self.assertEqual(self.app.history_day(DAY)['manual_entry']['present_closed'], True)
 
     def test_empty_snapshot_can_correct_unless_samples_are_pending(self):
-        with patch('app.time.time', return_value=at(10,1,30)):
+        with patch('time.time', return_value=at(10,1,30)):
             self.assertEqual(self.app.history_day(DAY)['edit_cutoff'], at(10,1))
         self.app.store.record(at(10), 'connected')
-        with patch('app.time.time', return_value=at(10,1,30)):
+        with patch('time.time', return_value=at(10,1,30)):
             self.assertEqual(self.app.history_day(DAY)['edit_cutoff'], at(0))
 
     def test_dst_today_is_rejected_and_unavailable(self):
         now = datetime(2026, 11, 1, 12, tzinfo=ZONE).timestamp()
-        with patch('app.time.time', return_value=now):
+        with patch('time.time', return_value=now):
             detail = self.app.history_day('2026-11-01')
         self.assertFalse(detail['today_override_available'])
         with self.assertRaisesRegex(ValueError, '偏移'):

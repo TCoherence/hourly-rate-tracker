@@ -12,7 +12,8 @@ from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from app import Application, LocalServer, handler_for
+from backend.application import Application
+from backend.http import LocalServer, handler_for
 
 ZONE = ZoneInfo("America/Los_Angeles")
 NOW = datetime(2037, 11, 12, 22, tzinfo=ZONE).timestamp()
@@ -44,7 +45,7 @@ class ManualAPITests(unittest.TestCase):
         self.thread = threading.Thread(target=self.server.serve_forever,
                                        kwargs={"poll_interval": 0.01}, daemon=True)
         self.thread.start()
-        self.clock = patch("app.time.time", return_value=NOW)
+        self.clock = patch("time.time", return_value=NOW)
         self.clock.start()
 
     def tearDown(self):
@@ -109,7 +110,7 @@ class ManualAPITests(unittest.TestCase):
         self.assertEqual(self.app.store.published_samples(), self.original)
 
     def test_future_portion_of_today_is_not_counted_early(self):
-        with patch("app.time.time", return_value=datetime(2037, 11, 12, 19, 30, tzinfo=ZONE).timestamp()):
+        with patch("time.time", return_value=datetime(2037, 11, 12, 19, 30, tzinfo=ZONE).timestamp()):
             self.assertEqual(self.request("/api/manual-entries", {"entries": backfill()})[0], 200)
             result = self.request("/api/dashboard?period=today")[1]["summary"]
         self.assertEqual(result["work_hours"], 8.5)
@@ -151,7 +152,7 @@ class ManualAPITests(unittest.TestCase):
         status, response = self.request('/api/manual-entries', {'entries':[item]})
         self.assertEqual(status, 200, response)
         self.assertEqual(self.app.store.published_samples(), self.original)
-        with patch('app.time.time', return_value=NOW + 15 * 60):
+        with patch('time.time', return_value=NOW + 15 * 60):
             status, reopened = self.request('/api/history-day?date=2037-11-12')
             self.assertEqual(status, 200)
             self.assertIs(reopened['manual_entry']['present_closed'], True)
@@ -166,7 +167,7 @@ class ManualAPITests(unittest.TestCase):
 
     def test_present_closed_without_tail_marker_is_persisted_via_http(self):
         same_minute = datetime(2037, 11, 12, 19, 30, 23, tzinfo=ZONE).timestamp()
-        with patch('app.time.time', return_value=same_minute):
+        with patch('time.time', return_value=same_minute):
             status, snapshot = self.request('/api/history-day?date=2037-11-12')
             self.assertEqual(status, 200)
             self.assertEqual(snapshot['edit_cutoff'], int(same_minute // 60) * 60)
@@ -175,7 +176,7 @@ class ManualAPITests(unittest.TestCase):
                     'intervals':[{'start':'19:00','end':'19:30'}], 'present_closed':True}
             status, response = self.request('/api/manual-entries', {'entries':[item]})
             self.assertEqual(status, 200, response)
-        with patch('app.time.time', return_value=same_minute + 15 * 60):
+        with patch('time.time', return_value=same_minute + 15 * 60):
             status, reopened = self.request('/api/history-day?date=2037-11-12')
         self.assertEqual(status, 200)
         self.assertIs(reopened['manual_entry']['present_closed'], True)

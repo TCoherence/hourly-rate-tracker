@@ -3,7 +3,7 @@ from datetime import date, datetime
 import unittest
 from zoneinfo import ZoneInfo
 
-from core import calendar_month, summarize
+from backend.domain.core import calendar_month, summarize
 
 
 ZONE = ZoneInfo('America/Los_Angeles')

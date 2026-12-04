@@ -16,7 +16,8 @@ ROOT = Path(__file__).resolve().parents[2]
 @unittest.skipUnless(os.environ.get("HOURLY_MENUBAR_TEST") == "1", "opt in on a macOS graphical session")
 class LanguageSyncIntegrationTest(unittest.TestCase):
     def test_shared_language_updates_native_menu_and_pet(self):
-        from app import Application, LocalServer, handler_for
+        from backend.application import Application
+        from backend.http import LocalServer, handler_for
 
         with tempfile.TemporaryDirectory(prefix="hourly-language-integration-") as temporary:
             root = Path(temporary)
@@ -64,6 +65,7 @@ class LanguageSyncIntegrationTest(unittest.TestCase):
                                         env={**os.environ, "HOURLY_RATE_PREVIEW_ISOLATED": "1"})
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("LANGUAGE_SYNC_INTEGRATION_OK", result.stdout)
+                self.assertIn("APPEARANCE_SYNC_INTEGRATION_OK", result.stdout)
                 self.assertEqual(before, app.store.export_snapshot())
                 self.assertEqual(app.display_preferences()["language"], "en")
             finally:

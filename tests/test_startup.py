@@ -15,13 +15,13 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from instance import AlreadyRunning, InstanceLock, is_locked
-import launcher
-from store import Store
+from backend.storage.instance import AlreadyRunning, InstanceLock, is_locked
+from backend import launcher
+from backend.storage.store import Store
 
 ROOT = Path(__file__).resolve().parents[1]
 SERVICE_ID = '11111111-2222-3333-4444-555555555555'
-FAKE_SERVER = '''import app
+FAKE_SERVER = '''from backend import __main__ as app
 original = app.Application
 def fake_application(directory):
     return original(directory, detector=lambda settings: (
@@ -153,7 +153,7 @@ if os.path.basename(sys.argv[0]) in ("app.py", "-c"):
                 (gate / "timeout").touch()
                 raise RuntimeError("test startup gate timed out")
             time.sleep(0.01)
-    from store import Store
+    from backend.storage.store import Store
     original_init = Store.__init__
     def probed_init(self, *args, **kwargs):
         gate = Path(os.environ["HOURLY_RATE_STARTUP_TEST_GATE"])

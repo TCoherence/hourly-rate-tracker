@@ -8,11 +8,12 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from legacy_compat import adapter_environment
+from backend.paths import ROOT
+from backend.storage.legacy_compat import adapter_environment
 
 UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\Z")
 COMMAND_TIMEOUT_SECONDS = 5
-LOCAL_STATUS_SCRIPT = str(Path(__file__).resolve().parent / "local-adapters" / "status")
+LOCAL_STATUS_SCRIPT = str(ROOT / "local-adapters" / "status")
 CISCO_PATHS = (
     "/opt/cisco/secureclient/bin/vpn",
     "/opt/cisco/anyconnect/bin/vpn",

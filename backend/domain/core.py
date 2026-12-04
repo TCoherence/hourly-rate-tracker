@@ -15,7 +15,7 @@ from datetime import date, datetime, time as daytime, timedelta
 from typing import Iterable
 from zoneinfo import ZoneInfo
 
-from holidays import day_kind
+from backend.domain.holidays import day_kind
 
 
 MAX_SAMPLE_GAP = 45.0

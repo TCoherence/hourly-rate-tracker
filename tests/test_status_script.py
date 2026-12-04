@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-import vpn
+from backend.tracking import vpn
 
 SCRIPT = '/tmp/example-status'
 SETTINGS = {'provider': 'script', 'status_script_path': SCRIPT, 'tracking_enabled': True}

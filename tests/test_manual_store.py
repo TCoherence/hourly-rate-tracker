@@ -10,7 +10,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from store import Store
+from backend.storage.store import Store
 
 
 NOW = datetime(2037, 11, 12, 20, 0, tzinfo=timezone.utc).timestamp()

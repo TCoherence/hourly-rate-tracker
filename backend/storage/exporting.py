@@ -7,8 +7,8 @@ import json
 import math
 from zoneinfo import ZoneInfo
 
-from core import calendar_month
-from holidays import day_kind, preset_holidays
+from backend.domain.core import calendar_month
+from backend.domain.holidays import day_kind, preset_holidays
 
 MAX_RESTORE_BYTES = 128 * 1024 * 1024
 # Leave room for request wrapping and JSON re-serialization in the browser.
@@ -111,7 +111,7 @@ def validate_backup(payload, directory=None):
     VPN verification is deliberately not restored on a different machine;
     callers pause collection until the user chooses to enable it again.
     """
-    from store import _manual_date, _manual_minute, validate_settings
+    from backend.storage.store import _manual_date, _manual_minute, validate_settings
 
     def fail():
         raise ValueError("备份格式无效或包含不受支持的数据")

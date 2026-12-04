@@ -7,7 +7,8 @@ import threading
 import unittest
 from pathlib import Path
 
-from app import Application, LocalServer, handler_for
+from backend.application import Application
+from backend.http import LocalServer, handler_for
 
 
 class DisplayPreferencesTests(unittest.TestCase):

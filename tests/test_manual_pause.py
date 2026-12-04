@@ -4,10 +4,10 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from app import Application
-from core import summarize, calendar_month, history_day
-from exporting import json_backup, validate_backup
-from binary_backup import snapshot_file, restore_sqlite_file
+from backend.application import Application
+from backend.domain.core import summarize, calendar_month, history_day
+from backend.storage.exporting import json_backup, validate_backup
+from backend.storage.binary_backup import snapshot_file
 
 DAY = date(2038, 4, 12)
 START = datetime(2038, 4, 12, 9, tzinfo=timezone.utc).timestamp()
@@ -73,14 +73,14 @@ class ManualPauseTests(TestCase):
         self.assertEqual(summarize(unknown, settings, "today", START + 3600)["period_days"][0]["observed_hours"], 0)
 
     def test_pause_resume_restart_and_live_lock(self):
-        with patch("app.time.time", return_value=START):
-            self.app.sample()
-        with patch("app.time.time", return_value=START + 15):
-            self.assertEqual(self.app.set_manual_pause(True), {"paused": True})
-        self.assertIsNone(self.app.active_tracking(START + 15, self.app.store.settings()))
+        with patch("time.time", return_value=START):
+            self.app.collector.sample()
+        with patch("time.time", return_value=START + 15):
+            self.assertEqual(self.app.collector.set_manual_pause(True), {"paused": True})
+        self.assertIsNone(self.app.collector.active_tracking(START + 15, self.app.store.settings()))
         count = len(self.app.store.export_snapshot()["observations"])
-        with patch("app.time.time", return_value=START + 30):
-            self.assertEqual(self.app.set_manual_pause(True), {"paused": True})
+        with patch("time.time", return_value=START + 30):
+            self.assertEqual(self.app.collector.set_manual_pause(True), {"paused": True})
         self.assertEqual(count, len(self.app.store.export_snapshot()["observations"]))
         # A reopened app reads the persisted pause without assuming VPN is disconnected.
         reopened = Application(self.tmp.name, detector=lambda _: ("connected", "test"))
@@ -88,11 +88,11 @@ class ManualPauseTests(TestCase):
             self.assertIsNone(reopened.store.settings()["manual_pauses"][-1]["end"])
         finally:
             reopened.store.close()
-        with patch("app.time.time", return_value=START + 45):
-            self.assertEqual(self.app.set_manual_pause(False), {"paused": False})
+        with patch("time.time", return_value=START + 45):
+            self.assertEqual(self.app.collector.set_manual_pause(False), {"paused": False})
         settings = self.app.store.settings()
         self.assertEqual(settings["manual_pauses"], [{"start": START + 15, "end": START + 45}])
-        self.assertGreaterEqual(datetime.fromisoformat(self.app.active_tracking(START + 45, settings)["start"]).timestamp(), START + 45)
+        self.assertGreaterEqual(datetime.fromisoformat(self.app.collector.active_tracking(START + 45, settings)["start"]).timestamp(), START + 45)
 
     def test_old_and_new_json_and_sqlite_backups(self):
         old = self.app.store.export_snapshot()
@@ -104,38 +104,38 @@ class ManualPauseTests(TestCase):
         path = snapshot_file(self.app.store)
         try:
             self.app.store.save_settings({"manual_pauses": []})
-            restore_sqlite_file(self.app, path)
+            self.app.restore_sqlite_backup(path)
             self.assertEqual(self.app.store.settings()["manual_pauses"], [{"start":START,"end":None}])
             self.assertFalse(self.app.store.settings()["tracking_enabled"])
         finally:
             path.unlink(missing_ok=True)
 
     def test_invalid_and_unconfigured_pause_rejected(self):
-        with self.assertRaises(ValueError): self.app.settings({"manual_pauses": []})
+        with self.assertRaises(ValueError): self.app.collector.settings({"manual_pauses": []})
         with self.assertRaises(ValueError): self.app.store.save_settings({"manual_pauses": [{"start":10,"end":9}]})
         self.app.store.save_settings({"tracking_enabled":False})
-        with self.assertRaises(ValueError): self.app.set_manual_pause(True)
+        with self.assertRaises(ValueError): self.app.collector.set_manual_pause(True)
 
     def test_resume_lock_uses_minute_precision_conservatively(self):
         self.app.store.save_settings({"manual_pauses": [{"start": START + 1, "end": START + 47}]})
-        with patch("app.time.time", return_value=START + 48):
-            self.app.sample()
-        active = self.app.active_tracking(START + 48, self.app.store.settings())
+        with patch("time.time", return_value=START + 48):
+            self.app.collector.sample()
+        active = self.app.collector.active_tracking(START + 48, self.app.store.settings())
         self.assertEqual(datetime.fromisoformat(active["start"]).timestamp(), START + 48)
         self.assertEqual(datetime.fromisoformat(active["locked_from"]).timestamp(), START)
         self.app.store.sync(START + 48)
-        with patch("app.time.time", return_value=START + 75):
+        with patch("time.time", return_value=START + 75):
             entry = {"date":DAY.isoformat(), "kind":"intervals_override", "intervals":[],
                      "edit_cutoff":int(START + 60), "edit_revision":self.app.store.manual_revision(DAY.isoformat())}
             # Use a freshly confirmed observation to make the current segment active.
-            self.app.sample()
+            self.app.collector.sample()
             with self.assertRaisesRegex(ValueError, "当前连接仍在记录"):
                 self.app.save_manual_entries([entry])
 
     def test_resume_can_clear_pause_when_tracking_was_disabled_in_settings(self):
         self.app.store.save_settings({"tracking_enabled":False,
             "manual_pauses": [{"start": START, "end": None}]})
-        with patch("app.time.time", return_value=START + 20):
-            self.assertEqual(self.app.set_manual_pause(False), {"paused": False})
+        with patch("time.time", return_value=START + 20):
+            self.assertEqual(self.app.collector.set_manual_pause(False), {"paused": False})
         self.assertFalse(self.app.store.settings()["tracking_enabled"])
         self.assertEqual(self.app.store.settings()["manual_pauses"][-1]["end"], START + 20)

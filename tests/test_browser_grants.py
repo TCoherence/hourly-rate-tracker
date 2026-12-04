@@ -11,13 +11,14 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from app import Application, LocalServer, handler_for
-from browser_auth import BrowserGrants, LIFETIME
+from backend.application import Application
+from backend.http import LocalServer, handler_for
+from backend.browser_auth import BrowserGrants, LIFETIME
 
 
 class GrantStorageTests(unittest.TestCase):
     def test_grants_expire_and_are_saved_only_as_hashes(self):
-        with tempfile.TemporaryDirectory() as directory, patch('browser_auth.time.time', return_value=1_000_000):
+        with tempfile.TemporaryDirectory() as directory, patch('backend.browser_auth.time.time', return_value=1_000_000):
             grants = BrowserGrants(directory)
             token, expires = grants.issue()
             other, _ = grants.issue()
@@ -29,7 +30,7 @@ class GrantStorageTests(unittest.TestCase):
             self.assertIn(hashlib.sha256(token.encode()).hexdigest(), raw)
             self.assertEqual(os.stat(grants.path).st_mode & 0o777, 0o600)
             self.assertTrue(BrowserGrants(directory).verify(token))
-            with patch('browser_auth.time.time', return_value=expires):
+            with patch('backend.browser_auth.time.time', return_value=expires):
                 self.assertFalse(grants.verify(token))
 
     def test_invalid_registry_and_symlink_fail_closed(self):
@@ -50,30 +51,30 @@ class GrantStorageTests(unittest.TestCase):
             self.assertEqual(other.read_text(), 'unchanged')
 
     def test_extend_only_the_requested_active_grant(self):
-        with tempfile.TemporaryDirectory() as directory, patch('browser_auth.time.time', return_value=1_000_000):
+        with tempfile.TemporaryDirectory() as directory, patch('backend.browser_auth.time.time', return_value=1_000_000):
             grants = BrowserGrants(directory)
             token, first_expiry = grants.issue()
             other, other_expiry = grants.issue()
             before = grants.path.read_text()
             self.assertIsNone(grants.extend('invalid'))
             self.assertEqual(grants.path.read_text(), before)
-            with patch('browser_auth.time.time', return_value=1_000_000 + 7 * 86400):
+            with patch('backend.browser_auth.time.time', return_value=1_000_000 + 7 * 86400):
                 updated = grants.extend(token)
                 self.assertEqual(updated, 1_000_000 + 7 * 86400 + LIFETIME)
                 self.assertTrue(grants.verify(token))
             values = json.loads(grants.path.read_text())['grants']
             self.assertEqual(values[hashlib.sha256(other.encode()).hexdigest()], other_expiry)
             self.assertNotIn(token, grants.path.read_text())
-            with patch('browser_auth.time.time', return_value=updated):
+            with patch('backend.browser_auth.time.time', return_value=updated):
                 self.assertIsNone(grants.extend(token))
             self.assertGreater(updated, first_expiry)
             self.assertEqual(os.stat(grants.path).st_mode & 0o777, 0o600)
 
     def test_extend_never_shortens_grant_when_clock_moves_back(self):
-        with tempfile.TemporaryDirectory() as directory, patch('browser_auth.time.time', return_value=1_000_000):
+        with tempfile.TemporaryDirectory() as directory, patch('backend.browser_auth.time.time', return_value=1_000_000):
             grants = BrowserGrants(directory)
             token, expiry = grants.issue()
-            with patch('browser_auth.time.time', return_value=999_900):
+            with patch('backend.browser_auth.time.time', return_value=999_900):
                 self.assertEqual(grants.extend(token), expiry)
 
 
@@ -192,7 +193,7 @@ class GrantHTTPTests(unittest.TestCase):
             with self.subTest(headers=headers):
                 self.assertEqual(self.request('/api/browser-auth/extend', 'POST', headers)[0], 403)
         self.assertEqual(self.request('/api/browser-auth/extend', 'POST', valid, {'other': 'value'})[0], 400)
-        with patch('browser_auth.time.time', return_value=self.app.browser_grants._read()[hashlib.sha256(token.encode()).hexdigest()]):
+        with patch('backend.browser_auth.time.time', return_value=self.app.browser_grants._read()[hashlib.sha256(token.encode()).hexdigest()]):
             self.assertEqual(self.request('/api/browser-auth/extend', 'POST', valid)[0], 403)
         self.app.browser_grants.clear()
         self.assertEqual(self.request('/api/browser-auth/extend', 'POST', valid)[0], 403)

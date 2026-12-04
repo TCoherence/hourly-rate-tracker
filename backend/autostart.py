@@ -8,10 +8,10 @@ import subprocess
 import sys
 import tempfile
 import threading
-from legacy_compat import adapter_environment
+from backend.paths import ROOT
+from backend.storage.legacy_compat import adapter_environment
 
 LABEL = "org.hourlyrate.local.collector"
-ROOT = Path(__file__).resolve().parent
 _LOCK = threading.RLock()
 
 

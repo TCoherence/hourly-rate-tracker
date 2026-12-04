@@ -13,11 +13,11 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from app import Application
-from autostart import LABEL, LoginItem
-from binary_backup import restore_sqlite_file, snapshot_file
-from exporting import json_backup
-import vpn
+from backend.application import Application
+from backend.autostart import LABEL, LoginItem
+from backend.storage.binary_backup import snapshot_file
+from backend.storage.exporting import json_backup
+from backend.tracking import vpn
 
 
 OLD_SCRIPT = "fictional_old_cli"
@@ -104,7 +104,7 @@ class LegacyMigrationTests(unittest.TestCase):
         self.assertEqual(snapshot["settings"]["provider"], "script")
         self.assertEqual(snapshot["settings"]["status_script_path"], str(self.target_dir / "adapters" / "status"))
         self.assertFalse(snapshot["settings"]["tracking_enabled"])
-        with patch("app.time.time", return_value=self.now):
+        with patch("time.time", return_value=self.now):
             source_day = self.source.history_day(self.day)
             target_day = self.target.history_day(self.day)
         for key in ("segments", "raw_segments", "manual_entry", "editable_intervals"):
@@ -135,13 +135,13 @@ class LegacyMigrationTests(unittest.TestCase):
         payload["settings"]["service_id"] = service
         self.target.store.verify_state(service, "connected")
         self.target.store.verify_state(service, "disconnected")
-        with patch("app.time.time", return_value=self.now):
+        with patch("time.time", return_value=self.now):
             outcome = self.target.restore_backup(payload)
         self.assertFalse(outcome["tracking_enabled"])
         self.assertEqual(self.target.store.settings()["provider"], "verified_system")
         self.assertFalse(self.target.store.verification(service)["verified"])
         with self.assertRaises(ValueError):
-            self.target.settings({"tracking_enabled": True})
+            self.target.collector.settings({"tracking_enabled": True})
         for key in ("observations", "manual_entries", "manual_override_backups", "sleep_intervals"):
             self.assertEqual(self.target.store.export_snapshot()[key], self.snapshot[key], key)
 
@@ -152,7 +152,7 @@ class LegacyMigrationTests(unittest.TestCase):
         original.write_text(json.dumps(payload, ensure_ascii=False))
         before_bytes = original.read_bytes()
         before = self.target.store.export_snapshot()
-        with patch("app.time.time", return_value=self.now):
+        with patch("time.time", return_value=self.now):
             outcome = self.target.restore_backup(json.loads(original.read_text()))
         self.assertEqual(original.read_bytes(), before_bytes)
         self.assertFalse(outcome["tracking_enabled"])
@@ -171,7 +171,7 @@ class LegacyMigrationTests(unittest.TestCase):
         upload = self.target_dir / "simulated-upload.sqlite3"
         shutil.copyfile(original, upload)
         before = self.target.store.export_snapshot()
-        outcome = restore_sqlite_file(self.target, upload)
+        outcome = self.target.restore_sqlite_backup(upload)
         self.assertEqual(original.read_bytes(), before_bytes)
         self.assertFalse(outcome["tracking_enabled"])
         rollback = Path(outcome["rollback_path"])
@@ -246,8 +246,8 @@ class LegacyMigrationTests(unittest.TestCase):
         try:
             application.store.save_settings({"provider": "script", "status_script_path": str(executable), "tracking_enabled": True})
             with patch.dict(os.environ, {OLD_ENV: "/opt/example/cli"}, clear=True), patch.object(vpn.sys, "platform", "darwin"):
-                application.sample()
-            self.assertEqual(application.state, "connected")
+                application.collector.sample()
+            self.assertEqual(application.collector.state, "connected")
             self.assertEqual(application.store.export_snapshot()["observations"][-1]["state"], "connected")
         finally:
             application.close()
@@ -259,7 +259,7 @@ class LegacyMigrationTests(unittest.TestCase):
             {"event": "vpn_status", "provider": "unmapped_vendor", "state": "connected", "message": "fictional"},
         ]
         (self.target_dir / "service.log").write_text("".join("2026-01-01T00:00:00+00:00 " + json.dumps(item) + "\n" for item in events))
-        entries = self.target.status_log()["entries"]
+        entries = self.target.collector.status_log()["entries"]
         self.assertEqual([(row["provider"], row["state"]) for row in entries],
                          [("legacy_script", "connected"), ("verified_system", "disconnected")])
 

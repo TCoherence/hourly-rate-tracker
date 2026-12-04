@@ -37,11 +37,24 @@ for language in en zh-Hans; do
   cp "$project_dir/macos/Resources/$language.lproj/InfoPlist.strings" "$app/Contents/Resources/$language.lproj/"
 done
 backend="$app/Contents/Resources/backend"
-for file in VERSION app.py autostart.py binary_backup.py browser_auth.py core.py data_directory.py exporting.py holidays.py instance.py launcher.py legacy_compat.py power.py screen_alerts.py screen_monitor.py store.py timezone_detect.py vpn.py; do
+for file in LICENSE VERSION app.py data_directory.py launcher.py \
+  backend/__init__.py backend/__main__.py backend/paths.py backend/application.py backend/http.py \
+  backend/appearance.py backend/autostart.py backend/browser_auth.py backend/launcher.py \
+  backend/domain/__init__.py backend/domain/core.py backend/domain/holidays.py \
+  backend/storage/__init__.py backend/storage/binary_backup.py backend/storage/data_directory.py \
+  backend/storage/exporting.py backend/storage/instance.py backend/storage/legacy_compat.py \
+  backend/storage/store.py backend/storage/timezone_detect.py \
+  backend/tracking/__init__.py backend/tracking/collector.py backend/tracking/power.py \
+  backend/tracking/screen_alerts.py backend/tracking/screen_monitor.py backend/tracking/vpn.py; do
+  mkdir -p "$(dirname "$backend/$file")"
   cp "$project_dir/$file" "$backend/$file"
 done
-for file in app.js dashboard-translations.js draft-undo.js history-calendar-core.js history-calendar.js i18n.js index.html logs.html logs.js manual.css manual.js style.css theme.js timeline.css; do
+for file in app.js appearance.js dashboard-translations.js draft-undo.js history-calendar-core.js history-calendar.js i18n.js index.html logs.html logs.js manual.css manual.js style.css theme.js timeline.css; do
   cp "$project_dir/static/$file" "$backend/static/$file"
+done
+mkdir -p "$backend/static/appearance/cat"
+for file in theme.json idle.png work.gif rest.gif sleep.gif pack.png docked.png; do
+  cp "$project_dir/static/appearance/cat/$file" "$backend/static/appearance/cat/$file"
 done
 if [ -n "$runtime_dir" ]; then
   /usr/bin/ditto "$runtime_dir" "$app/Contents/Resources/runtime"

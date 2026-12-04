@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import SwiftUI
 
 /// The explicit preference is shared with the local dashboard. `system`
@@ -173,9 +174,79 @@ enum PetEdgeMotion {
     static let revealDuration = 0.50
 }
 
+struct PetPalette: Equatable {
+    let surface: String
+    let text: String
+    let accent: String
+
+    static func color(_ hex: String) -> Color {
+        let rgb = UInt32(hex.dropFirst(), radix: 16) ?? 0
+        return Color(red: Double(rgb >> 16 & 255) / 255, green: Double(rgb >> 8 & 255) / 255, blue: Double(rgb & 255) / 255)
+    }
+}
+
+struct PetRaster {
+    let still: NSImage
+    let animation: NSImage?
+    let isGIF: Bool
+
+    init?(data: Data, animated: Bool) {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let frame = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              (1...1024).contains(frame.width), (1...1024).contains(frame.height) else { return nil }
+        still = NSImage(cgImage: frame, size: NSSize(width: frame.width, height: frame.height))
+        isGIF = animated
+        if animated, CGImageSourceGetCount(source) > 1, let bitmap = NSBitmapImageRep(data: data) {
+            let image = NSImage(size: bitmap.size)
+            image.addRepresentation(bitmap)
+            animation = image
+        } else { animation = nil }
+    }
+}
+
+struct PetSkin {
+    let poses: [String: PetRaster]
+
+    func image(for key: String, reduceMotion: Bool) -> PetRaster? {
+        guard let pose = poses[key] else { return poses["idle"] }
+        return reduceMotion && pose.isGIF ? poses["idle"] : pose
+    }
+}
+
+private struct AnimatedPetImage: NSViewRepresentable {
+    let image: NSImage
+
+    private final class FittedImageView: NSImageView {
+        override var intrinsicContentSize: NSSize {
+            NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
+        }
+    }
+
+    func makeNSView(context: Context) -> NSImageView {
+        let view = FittedImageView()
+        view.imageScaling = .scaleProportionallyUpOrDown
+        return view
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSImageView, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? 0, height: proposal.height ?? 0)
+    }
+
+    func updateNSView(_ view: NSImageView, context: Context) {
+        if view.image !== image {
+            view.animates = false
+            view.image = image
+            view.animates = true
+        }
+    }
+}
+
 @MainActor final class FloatingPetModel: ObservableObject {
     // Trigger a fresh SwiftUI rendering when the shared language changes.
     @Published var languageRevision = 0
+    @Published var colorMode: ColorScheme?
+    @Published var palettes: [String: PetPalette] = [:]
+    @Published var skin: PetSkin?
     @Published var status: PetTrackingStatus = .unknown
     @Published var actualRate: String?
     @Published var theoreticalRate: String?
@@ -594,6 +665,16 @@ enum DonkeyPose: Hashable, CaseIterable {
         }
     }
 
+    var skinKey: String {
+        if self == .packed { return "pack" }
+        switch mood {
+        case .neutral: return "idle"
+        case .work: return "work"
+        case .rest: return "rest"
+        case .sleep: return "sleep"
+        }
+    }
+
     static func forTime(_ seconds: TimeInterval, mood: DonkeyMood, reducedMotion: Bool) -> DonkeyPose {
         switch mood {
         case .neutral: return .neutral
@@ -825,8 +906,29 @@ enum DonkeyArtwork {
     }
 }
 
+struct PetSkinArtwork: View {
+    let pose: DonkeyPose
+    let skin: PetSkin?
+    var allowAnimation = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        if let art = skin?.image(for: pose.skinKey, reduceMotion: reduceMotion) {
+            if allowAnimation, !reduceMotion, let animation = art.animation {
+                    AnimatedPetImage(image: animation).clipped().allowsHitTesting(false)
+            } else {
+                Image(nsImage: art.still).resizable().aspectRatio(contentMode: .fit)
+            }
+        } else {
+            DonkeyPoseArtwork(pose: pose)
+        }
+    }
+}
+
 private struct PetDockBadge: View {
     let edge: PetDockEdge
+    var skin: PetSkin?
+    var palette: PetPalette?
     var onExpand: (() -> Void)?
     var onDrag: (CGSize) -> Void = { _ in }
     var onDragEnd: () -> Void = {}
@@ -834,10 +936,11 @@ private struct PetDockBadge: View {
     private var artwork: some View {
         let layout = edge.isHorizontal ? AnyLayout(HStackLayout(spacing: 1)) : AnyLayout(VStackLayout(spacing: -1))
         return layout {
-            if let head = DonkeyArtwork.dockHead {
+            if let art = skin?.image(for: "docked", reduceMotion: true) {
+                Image(nsImage: art.still).resizable().aspectRatio(contentMode: .fit)
+                    .frame(width: edge.isHorizontal ? 44 : 28, height: 26)
+            } else if let head = DonkeyArtwork.dockHead, let laptop = DonkeyArtwork.dockLaptop {
                 Image(nsImage: head).resizable().aspectRatio(contentMode: .fit).frame(width: 22, height: 26)
-            }
-            if let laptop = DonkeyArtwork.dockLaptop {
                 Image(nsImage: laptop).resizable().aspectRatio(contentMode: .fit).frame(width: 21, height: 12)
             }
         }
@@ -860,17 +963,21 @@ private struct PetDockBadge: View {
             arrow.accessibilityHidden(true)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.primary.opacity(0.22)))
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 8)
+            if let palette { shape.fill(PetPalette.color(palette.surface)) }
+            else { shape.fill(.regularMaterial) }
+        }
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder((palette.map { PetPalette.color($0.accent) } ?? .primary).opacity(0.35)))
     }
 
     var body: some View {
         if let onExpand {
             Button(action: onExpand) { badge.contentShape(Rectangle()) }
                 .buttonStyle(.plain)
-                .accessibilityLabel(petText("显示小驴", "Show Floating Pet"))
+                .accessibilityLabel(petText("显示桌宠", "Show Floating Pet"))
                 .accessibilityIdentifier("floating.expandDocked")
-                .help(petText("点击显示小驴，拖动调整位置", "Click to show the floating pet or drag to move it"))
+                .help(petText("点击显示桌宠，拖动调整位置", "Click to show the floating pet or drag to move it"))
                 .overlay(PetMouseCapture(click: onExpand, drag: onDrag, endDrag: onDragEnd))
         } else {
             badge
@@ -891,6 +998,8 @@ struct PetEdgeArtwork: View {
     let elapsed: TimeInterval
     let mascotCenter: CGPoint
     let handleCenter: CGPoint
+    var skin: PetSkin?
+    var palette: PetPalette?
 
     var body: some View {
         let pack = easeProgress(elapsed, duration: 0.23)
@@ -899,18 +1008,18 @@ struct PetEdgeArtwork: View {
         let outset = edge.towardEdge(12)
         let size = edge.handle(in: .zero).size
         ZStack {
-            DonkeyPoseArtwork(pose: pose)
+            PetSkinArtwork(pose: pose, skin: skin)
                 .frame(width: 88, height: 46)
                 .position(mascotCenter)
                 .opacity(1 - pack)
-            DonkeyPoseArtwork(pose: .packed)
+            PetSkinArtwork(pose: skin != nil && skin?.poses["pack"] == nil ? pose : .packed, skin: skin)
                 .frame(width: 88, height: 46)
                 .scaleEffect(1 - 0.45 * slide)
                 .rotationEffect(.degrees(-5 * sin(.pi * slide)))
                 .position(x: mascotCenter.x + (handleCenter.x + outset.width - mascotCenter.x) * slide,
                           y: mascotCenter.y + (handleCenter.y + outset.height - mascotCenter.y) * slide - 4 * sin(.pi * slide))
                 .opacity(pack * (1 - badge))
-            PetDockBadge(edge: edge)
+            PetDockBadge(edge: edge, skin: skin, palette: palette)
                 .frame(width: size.width, height: size.height)
                 .position(handleCenter)
                 .opacity(badge)
@@ -923,6 +1032,8 @@ struct PetEdgeArtwork: View {
 
 private struct PetTuckingScene: View {
     let motion: PetTuck
+    let skin: PetSkin?
+    let palette: PetPalette?
 
     var body: some View {
         TimelineView(.animation) { timeline in
@@ -933,7 +1044,7 @@ private struct PetTuckingScene: View {
                 PetEdgeArtwork(edge: motion.edge, pose: motion.pose,
                                elapsed: timeline.date.timeIntervalSince(motion.start),
                                mascotCenter: CGPoint(x: bounds.midX, y: 27),
-                               handleCenter: CGPoint(x: handle.midX, y: bounds.height - handle.midY))
+                               handleCenter: CGPoint(x: handle.midX, y: bounds.height - handle.midY), skin: skin, palette: palette)
             }
         }
     }
@@ -948,6 +1059,7 @@ private struct FloatingPetView: View {
     var onDockClick: () -> Void = {}
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
+    private var palette: PetPalette? { model.palettes[(model.colorMode ?? colorScheme) == .dark ? "dark" : "light"] }
     private var primaryAction: PetPrimaryAction {
         PetPrimaryAction.resolve(status: model.status, isTrackingEnabled: model.isTrackingEnabled,
                                  canEnableTracking: model.canEnableTracking)
@@ -1047,16 +1159,20 @@ private struct FloatingPetView: View {
     }
 
     private var card: some View {
-        RoundedRectangle(cornerRadius: 16).fill(.regularMaterial)
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(coral.opacity(0.45), lineWidth: 1))
+        let shape = RoundedRectangle(cornerRadius: 16)
+        let accent = palette.map { PetPalette.color($0.accent) } ?? coral
+        return Group {
+            if let palette { shape.fill(PetPalette.color(palette.surface)) }
+            else { shape.fill(.regularMaterial) }
+        }.overlay(shape.stroke(accent.opacity(0.45), lineWidth: 1))
     }
 
     var body: some View {
         VStack(spacing: 0) {
             if let edge = model.dockEdge {
-                PetDockBadge(edge: edge, onExpand: onDockClick, onDrag: onDrag, onDragEnd: onDragEnd)
+                PetDockBadge(edge: edge, skin: model.skin, palette: palette, onExpand: onDockClick, onDrag: onDrag, onDragEnd: onDragEnd)
             } else if let tuck = model.tucking, !reduceMotion {
-                PetTuckingScene(motion: tuck)
+                PetTuckingScene(motion: tuck, skin: model.skin, palette: palette)
             } else if let reveal = model.revealing, !reduceMotion {
                 TimelineView(.animation) { timeline in
                     let elapsed = timeline.date.timeIntervalSince(reveal.start)
@@ -1071,7 +1187,7 @@ private struct FloatingPetView: View {
                                 PetEdgeArtwork(edge: reveal.edge, pose: pose,
                                     elapsed: max(0, 1 - elapsed / PetEdgeMotion.revealDuration) * PetEdgeMotion.tuckDuration,
                                     mascotCenter: CGPoint(x: geometry.size.width / 2, y: 27),
-                                    handleCenter: reveal.handleCenter)
+                                    handleCenter: reveal.handleCenter, skin: model.skin, palette: palette)
                             }
                         }
                         .allowsHitTesting(false)
@@ -1086,6 +1202,8 @@ private struct FloatingPetView: View {
         // Use the whole window as the hover target. Rounded corners shrink
         // the hit area and can repeatedly trigger enter/exit during resize.
         .contentShape(Rectangle())
+        .foregroundStyle(palette.map { PetPalette.color($0.text) } ?? Color.primary)
+        .environment(\.colorScheme, model.colorMode ?? colorScheme)
         .onHover(perform: onHover)
         .onExitCommand { model.closeDetails(); onExpand(false) }
     }
@@ -1108,10 +1226,10 @@ private struct FloatingPetView: View {
         Button(action: toggleDetails) {
             VStack(spacing: 1) {
                 TimelineView(.animation(minimumInterval: model.status.mood == .rest ? 2 : 0.5,
-                                        paused: reduceMotion || (model.status.mood != .work && model.status.mood != .rest))) { context in
+                                        paused: model.skin != nil || reduceMotion || (model.status.mood != .work && model.status.mood != .rest))) { context in
                     let pose = DonkeyPose.forTime(context.date.timeIntervalSinceReferenceDate,
                                                   mood: model.status.mood, reducedMotion: reduceMotion)
-                    DonkeyPoseArtwork(pose: pose)
+                    PetSkinArtwork(pose: pose, skin: model.skin, allowAnimation: true)
                         .frame(width: 88, height: 46)
                         .opacity(model.revealing == nil || reduceMotion ? 1 : 0)
                 }
@@ -1126,7 +1244,7 @@ private struct FloatingPetView: View {
             }.contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(petText("工作小驴，", "Work donkey, ") + model.status.text)
+        .accessibilityLabel(petText("桌宠，", "Desktop pet, ") + model.status.text)
         .accessibilityHint(petButtonHint)
         .help(petButtonHint)
         .overlay(PetMouseCapture(click: toggleDetails, drag: onDrag, endDrag: onDragEnd))
@@ -1135,9 +1253,9 @@ private struct FloatingPetView: View {
     private func comparisonColor(_ tone: PetPrivacyDisplay.Comparison.Tone) -> Color {
         switch tone {
         case .favorable:
-            return colorScheme == .dark ? Color(red: 0.64, green: 0.83, blue: 0.66) : Color(red: 0.22, green: 0.43, blue: 0.27)
+            return (model.colorMode ?? colorScheme) == .dark ? Color(red: 0.64, green: 0.83, blue: 0.66) : Color(red: 0.22, green: 0.43, blue: 0.27)
         case .unfavorable:
-            return colorScheme == .dark ? Color(red: 1, green: 0.62, blue: 0.55) : Color(red: 0.69, green: 0.22, blue: 0.17)
+            return (model.colorMode ?? colorScheme) == .dark ? Color(red: 1, green: 0.62, blue: 0.55) : Color(red: 0.69, green: 0.22, blue: 0.17)
         case .neutral: return .secondary
         }
     }

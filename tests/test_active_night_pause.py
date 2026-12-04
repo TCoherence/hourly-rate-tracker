@@ -5,7 +5,7 @@ from unittest import TestCase
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
-from app import Application
+from backend.application import Application
 
 ZONE = ZoneInfo("America/Los_Angeles")
 DAY = "2026-11-15"
@@ -28,11 +28,11 @@ class ActiveNightPauseTests(TestCase):
 
     def observe(self, timestamp):
         self.app.store.record(timestamp, "connected")
-        self.app.state = "connected"
-        self.app.last_checked = timestamp
+        self.app.collector.state = "connected"
+        self.app.collector.last_checked = timestamp
 
     def detail(self, now):
-        with patch("app.time.time", return_value=now):
+        with patch("time.time", return_value=now):
             return self.app.history_day(DAY)
 
     def test_paused_connection_is_editable_until_new_sample_after_resumption(self):

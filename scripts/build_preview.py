@@ -1,12 +1,11 @@
 """Generate a self-contained, read-only demo. No user data or network access."""
+import base64
 import json
-from pathlib import Path
 import tempfile
 
-from app import Application
-from scripts.build_frontend import TARGET as BROWSER_BUNDLE, expected_bundle
-
-ROOT = Path(__file__).resolve().parent
+from backend.application import Application
+from backend.appearance import CAT_FILES
+from scripts.build_frontend import ROOT, TARGET as BROWSER_BUNDLE, expected_bundle
 
 
 def build():
@@ -26,11 +25,20 @@ def build():
                 data["collector"] = {"state": "disabled", "message": "独立离线演示，不读取 VPN，不保存设置",
                     "last_checked_at": None, "last_synced_at": None, "next_sync_at": None, "pending_count": 0}
                 snapshots[period] = data
+            appearance = application.appearance.snapshot(catalog=True)
+            for pose, filename in CAT_FILES.items():
+                image = base64.b64encode(application.appearance.asset("cat", filename)).decode("ascii")
+                appearance["pets"]["cat"]["poses"][pose] = f"data:image/{filename.rsplit('.', 1)[1]};base64,{image}"
         finally:
             application.close()
     payload = json.dumps(snapshots, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
+    appearance["epoch"] = "0" * 32
+    appearance_payload = json.dumps(appearance, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")
     bridge = """
 const demoSnapshots = SNAPSHOTS;
+window.hourlyOfflineAppearance = true;
+const demoAppearance = SAMPLE_APPEARANCE;
+const currentAppearance = () => ({epoch:demoAppearance.epoch,revision:demoAppearance.revision,selection:{...demoAppearance.selection},palette:demoAppearance.palettes[demoAppearance.selection.palette],pet:demoAppearance.pets[demoAppearance.selection.pet]});
 // The standalone preview has no service or personal data. Keep its display
 // controls functional entirely in memory, including language and privacy.
 const demoDisplay = {numbers_hidden:false,time_hidden:false,language:'system',language_initialized:false,revision:0,numbers_revision:0,time_revision:0,epoch:'00000000000000000000000000000000'};
@@ -45,7 +53,14 @@ window.fetch = async function(url, options) {
       if (!demoDisplay.language_initialized && ['system','zh','en'].includes(p.initialize_language)) { demoDisplay.language=p.initialize_language; demoDisplay.language_initialized=true; }
       demoDisplay.revision++;
     }
-    return {ok:true,status:200,json:async()=>({...demoDisplay})};
+    return {ok:true,status:200,json:async()=>({...demoDisplay,appearance:currentAppearance()})};
+  }
+  if (q.pathname === '/api/appearance') {
+    if (options?.method === 'POST') {
+      Object.assign(demoAppearance.selection, JSON.parse(options.body));
+      demoAppearance.revision++;
+    }
+    return {ok:true,status:200,json:async()=>({...demoAppearance,...currentAppearance()})};
   }
   if ((!options || !options.method || options.method === 'GET') && q.pathname === '/api/dashboard') {
     const value = demoSnapshots[q.searchParams.get('period') || 'week'];
@@ -53,7 +68,7 @@ window.fetch = async function(url, options) {
   }
   return {ok:false,status:405,json:async()=>({error:'这是只读离线演示，请启动本机应用后配置。'})};
 };
-""".replace("SNAPSHOTS", payload)
+""".replace("SNAPSHOTS", payload).replace("SAMPLE_APPEARANCE", appearance_payload)
     script = (ROOT / "static" / "app.js").read_text()
     script = script.replace('let sessionToken = hash.get("access") || "";', 'let sessionToken = "offline-demo";')
     script = script.replace('if (sessionToken) sessionStorage.setItem("hourly-access", sessionToken);', 'if (sessionToken) { /* Offline demo has no persistent session. */ }')

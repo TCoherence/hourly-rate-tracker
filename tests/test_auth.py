@@ -13,7 +13,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app import Application, LocalServer, handler_for
+from backend.application import Application
+from backend.http import LocalServer, handler_for
 
 
 class BrowserSessionTests(unittest.TestCase):
@@ -131,7 +132,7 @@ class BrowserSessionTests(unittest.TestCase):
         headers = self.cookie_header()
         headers.update({"X-CSRF-Token": self.app.token, "Origin": f"http://127.0.0.1:{self.port}",
                         "Sec-Fetch-Site": "same-origin"})
-        with patch.object(self.app, "sync") as sync:
+        with patch.object(self.app.collector, "sync") as sync:
             self.assertEqual(self.request("/api/sync", "POST", headers)[0], 200)
             sync.assert_called_once_with()
 
@@ -140,26 +141,26 @@ class BrowserSessionTests(unittest.TestCase):
             headers = self.cookie_header()
             if token is not None:
                 headers["X-CSRF-Token"] = token
-            with self.subTest(csrf=token), patch.object(self.app, "sync") as sync:
+            with self.subTest(csrf=token), patch.object(self.app.collector, "sync") as sync:
                 status, _, response_headers = self.request("/api/sync", "POST", headers)
                 self.assertEqual(status, 403)
                 self.assertNotIn("Set-Cookie", response_headers)
                 sync.assert_not_called()
 
     def test_autostart_get_requires_session_and_post_requires_csrf(self):
-        with patch('app.LoginItem') as login_item:
+        with patch('backend.http.LoginItem') as login_item:
             self.assertEqual(self.request('/api/autostart')[0], 401)
             self.assertEqual(self.request('/api/autostart', 'POST', self.cookie_header())[0], 403)
             login_item.assert_not_called()
 
     def test_manual_pause_requires_session_and_csrf(self):
-        with patch.object(self.app, 'set_manual_pause') as pause:
+        with patch.object(self.app.collector, 'set_manual_pause') as pause:
             self.assertEqual(self.request('/api/manual-pause', 'POST')[0], 403)
             self.assertEqual(self.request('/api/manual-pause', 'POST', self.cookie_header())[0], 403)
             pause.assert_not_called()
 
     def test_screen_alert_keep_requires_session_and_csrf(self):
-        with patch.object(self.app, 'keep_screen_alert') as keep:
+        with patch.object(self.app.collector, 'keep_screen_alert') as keep:
             self.assertEqual(self.request('/api/screen-alert/keep', 'POST')[0], 403)
             self.assertEqual(self.request('/api/screen-alert/keep', 'POST', self.cookie_header())[0], 403)
             keep.assert_not_called()
@@ -196,7 +197,7 @@ class BrowserSessionTests(unittest.TestCase):
             headers = self.cookie_header()
             headers.update({"X-CSRF-Token": self.app.token, "X-Session-Token": self.app.session_token})
             headers.update(extra)
-            with self.subTest(headers=extra), patch.object(self.app, "sync") as sync:
+            with self.subTest(headers=extra), patch.object(self.app.collector, "sync") as sync:
                 status, _, response_headers = self.request("/api/sync", "POST", headers)
                 self.assertEqual(status, 403)
                 self.assertNotIn("Set-Cookie", response_headers)

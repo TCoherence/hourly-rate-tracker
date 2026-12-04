@@ -2,6 +2,8 @@
 
 欢迎提出问题、修正文档或改进这个小工具。项目还在打磨中，涉及新的记录来源、计时规则或数据导出的较大改动，建议先描述使用场景和预期行为，再开始实现。
 
+只想做配色或桌宠的话，从[办公室猫示例](static/appearance/cat)复制一份，按[主题开发指南](docs/APPEARANCE.md)修改素材和 `theme.json`，打包成 ZIP 后在「外观」导入。
+
 ## 本地开发
 
 项目主要面向 macOS，运行需要 Python 3.10 或更新版本，运行时只使用标准库。前端测试需要 Node.js。
@@ -12,9 +14,9 @@ python3 -m unittest discover -s tests -v
 node --test tests/*.cjs
 ```
 
-修改 `static/i18n.js`、`static/dashboard-translations.js`、`static/draft-undo.js` 或 `static/history-calendar-core.js` 后，运行 `python3 scripts/build_frontend.py` 重新生成浏览器兼容包；测试会检查生成结果是否与源码一致。这个入口兼容尚未重启的旧版本服务。
+修改 `scripts/build_frontend.py` 的 `SOURCES` 中列出的文件后，运行 `python3 scripts/build_frontend.py` 重新生成浏览器兼容包。测试会检查生成结果是否与源码一致。这个入口兼容尚未重启的旧版本服务。
 
-独立的 `preview.html` 只展示模拟数据；修改页面后可用 `python3 build_preview.py` 重新生成。更完整的运行、计算与数据说明见[使用指南](docs/USER_GUIDE.md)。
+独立的 `preview.html` 只展示模拟数据。修改页面后可用 `python3 -m scripts.build_preview` 重新生成。源码目录见[架构说明](docs/ARCHITECTURE.md)，运行、计算与数据说明见[使用指南](docs/USER_GUIDE.md)。
 
 ## 数据与测试
 

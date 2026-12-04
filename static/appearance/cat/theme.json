@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "name": "Office Cat Remix",
+  "name_zh": "办公室猫 Remix",
+  "author": "Donkey Hours",
+  "license": "MIT",
+  "palette": {
+    "light": {
+      "background": "#ecf4f4",
+      "surface": "#f9fdfd",
+      "text": "#173339",
+      "accent": "#176568",
+      "hours": "#18727b",
+      "rate": "#654d94",
+      "heatmap": [
+        "#e0eeed",
+        "#b1ded8",
+        "#7ac3bd",
+        "#3b9b96",
+        "#1a6968"
+      ]
+    },
+    "dark": {
+      "background": "#14282c",
+      "surface": "#1d3438",
+      "text": "#e3f3f1",
+      "accent": "#90ded3",
+      "hours": "#8ee0d5",
+      "rate": "#c9b7f3",
+      "heatmap": [
+        "#293b3b",
+        "#305a57",
+        "#3d8580",
+        "#54afa9",
+        "#89dfd3"
+      ]
+    }
+  },
+  "pet": {
+    "idle": "idle.png",
+    "work": "work.gif",
+    "rest": "rest.gif",
+    "sleep": "sleep.gif",
+    "pack": "pack.png",
+    "docked": "docked.png"
+  }
+}

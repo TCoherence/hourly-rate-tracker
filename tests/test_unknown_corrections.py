@@ -10,10 +10,11 @@ import urllib.error
 import urllib.request
 from zoneinfo import ZoneInfo
 
-from app import Application, LocalServer, handler_for
-from binary_backup import restore_sqlite_file, snapshot_file
-from core import summarize
-from exporting import serialize_backup, validate_backup
+from backend.application import Application
+from backend.http import LocalServer, handler_for
+from backend.storage.binary_backup import snapshot_file
+from backend.domain.core import summarize
+from backend.storage.exporting import serialize_backup, validate_backup
 
 ZONE = ZoneInfo('America/Los_Angeles')
 DAY = '2026-11-19'
@@ -33,17 +34,17 @@ class UnknownCorrectionTests(unittest.TestCase):
         self.temp.cleanup()
 
     def snapshot(self, day=DAY):
-        with patch('app.time.time', return_value=self.now):
+        with patch('time.time', return_value=self.now):
             return self.app.history_day(day)
 
     def add(self, start, end, state='work', snapshot=None, day=DAY):
         snapshot = snapshot or self.snapshot(day)
-        with patch('app.time.time', return_value=self.now):
+        with patch('time.time', return_value=self.now):
             return self.app.resolve_unknown({'date': day, 'start': start, 'end': end,
                                              'state': state, 'revision': snapshot['unknown_revision']})
 
     def remove(self, snapshot, ident, day=DAY):
-        with patch('app.time.time', return_value=self.now):
+        with patch('time.time', return_value=self.now):
             return self.app.resolve_unknown({'date': day, 'id': ident, 'revision': snapshot['unknown_revision']}, delete=True)
 
     def samples_with_gap(self):
@@ -187,7 +188,7 @@ class UnknownCorrectionTests(unittest.TestCase):
                 try:
                     target.store.restore_snapshot(safe)
                     self.assertEqual(target.store.manual_entries()[0]['unknown_corrections'], expected)
-                    restore_sqlite_file(target, backup)
+                    target.restore_sqlite_backup(backup)
                     self.assertEqual(target.store.manual_entries()[0]['unknown_corrections'], expected)
                     target.close()
                     target = Application(other, detector=lambda _: ('disabled', 'test'))
@@ -214,7 +215,7 @@ class UnknownCorrectionTests(unittest.TestCase):
             with TemporaryDirectory() as other:
                 target = Application(other, detector=lambda _: ('disabled', 'test'))
                 try:
-                    restore_sqlite_file(target, backup)
+                    target.restore_sqlite_backup(backup)
                     self.assertEqual(target.store.manual_entries()[0]['note'], 'keep this note')
                 finally:
                     target.close()
@@ -326,7 +327,7 @@ class UnknownCorrectionTests(unittest.TestCase):
         raw = self.app.store.published_samples()
         old_settings = self.app.store.settings()
         with self.assertRaisesRegex(ValueError, '已有未知时段确认'):
-            self.app.settings({'timezone': 'UTC', 'tracking_enabled': True, 'provider': 'script',
+            self.app.collector.settings({'timezone': 'UTC', 'tracking_enabled': True, 'provider': 'script',
                                'status_script_path': '/tmp/example-status'})
         self.assertEqual(self.app.store.settings(), old_settings)
         self.assertEqual(self.app.store.published_samples(), raw)

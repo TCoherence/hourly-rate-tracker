@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from app import Application
+from backend.application import Application
 
 
 def event_line(message="公司 VPN 已连接", timestamp="2037-11-12T18:44:31-0800", **fields):
@@ -32,7 +32,7 @@ class StatusLogTests(unittest.TestCase):
         self.directory.cleanup()
 
     def test_missing_log_returns_empty_entries_without_creating_file(self):
-        self.assertEqual(self.app.status_log(), {"entries": []})
+        self.assertEqual(self.app.collector.status_log(), {"entries": []})
         self.assertFalse(self.path.exists())
 
     def test_filters_unrelated_or_invalid_events_and_only_exposes_safe_fields(self):
@@ -56,7 +56,7 @@ class StatusLogTests(unittest.TestCase):
         payload["timestamp"] = "1999-01-01T00:00:00+00:00"
         safe = safe.partition(" ")[0] + " " + json.dumps(payload, ensure_ascii=False) + "\n"
         self.path.write_text("".join(invalid_lines) + safe, encoding="utf-8")
-        result = self.app.status_log()
+        result = self.app.collector.status_log()
         self.assertEqual(result, {"entries": [{
             "timestamp": "2037-11-12T18:44:31-08:00", "provider": "script",
             "state": "connected", "message": "公司 VPN 已连接",
@@ -70,7 +70,7 @@ class StatusLogTests(unittest.TestCase):
                  ("cisco", "connected")]
         self.path.write_text("".join(event_line(provider=provider, state=state)
                                      for provider, state in cases), encoding="utf-8")
-        entries = self.app.status_log()["entries"]
+        entries = self.app.collector.status_log()["entries"]
         self.assertEqual([(entry["provider"], entry["state"]) for entry in entries], cases)
 
     def test_private_legacy_aliases_keep_old_log_events_without_exposing_provider(self):
@@ -87,7 +87,7 @@ class StatusLogTests(unittest.TestCase):
         self.path.write_text(event_line(provider="fictional_old_cli")
                              + event_line(provider="fictional_old_native", state="disconnected")
                              + event_line(provider="untrusted_provider"), encoding="utf-8")
-        entries = self.app.status_log()["entries"]
+        entries = self.app.collector.status_log()["entries"]
         self.assertEqual([(entry["provider"], entry["state"]) for entry in entries],
                          [("legacy_script", "connected"), ("verified_system", "disconnected")])
 
@@ -97,7 +97,7 @@ class StatusLogTests(unittest.TestCase):
             lines.append(event_line(message="status " + str(index)))
             lines.append("ordinary unrelated startup message\n")
         self.path.write_text("".join(lines), encoding="utf-8")
-        entries = self.app.status_log()["entries"]
+        entries = self.app.collector.status_log()["entries"]
         self.assertEqual(len(entries), 30)
         self.assertEqual([entry["message"] for entry in entries],
                          ["status " + str(index) for index in range(15, 45)])
@@ -109,21 +109,21 @@ class StatusLogTests(unittest.TestCase):
                    + event_line(message="x" * (128 * 1024))
                    + event_line(message="recent complete event"))
         self.path.write_text(content, encoding="utf-8")
-        entries = self.app.status_log()["entries"]
+        entries = self.app.collector.status_log()["entries"]
         self.assertEqual([entry["message"] for entry in entries], ["recent complete event"])
 
     def test_incomplete_trailing_json_does_not_hide_previous_complete_event(self):
         self.path.write_text(event_line(message="complete event")
                              + '2037-11-12T18:44:31-0800 {"event":"vpn_status","state":',
                              encoding="utf-8")
-        self.assertEqual([entry["message"] for entry in self.app.status_log()["entries"]],
+        self.assertEqual([entry["message"] for entry in self.app.collector.status_log()["entries"]],
                          ["complete event"])
 
     def test_manual_and_login_item_logs_are_combined_in_time_order(self):
         self.path.write_text(event_line(message="manual", timestamp="2037-11-12T19:44:31-0800"))
         (self.path.parent / 'autostart-service.log').write_text(
             event_line(message="login", timestamp="2037-11-12T18:44:31-0800"))
-        self.assertEqual([entry['message'] for entry in self.app.status_log()['entries']], ['login', 'manual'])
+        self.assertEqual([entry['message'] for entry in self.app.collector.status_log()['entries']], ['login', 'manual'])
 
     def test_message_is_bounded_and_read_does_not_change_records_or_settings(self):
         content = event_line(message="中" * 2100)
@@ -131,7 +131,7 @@ class StatusLogTests(unittest.TestCase):
         settings_before = self.app.store.settings()
         sync_before = self.app.store.sync_status()
         db_before = self.app.store.db_path.read_bytes()
-        entries = self.app.status_log()["entries"]
+        entries = self.app.collector.status_log()["entries"]
         self.assertEqual(entries[0]["message"], "中" * 2000)
         self.assertEqual(self.app.store.settings(), settings_before)
         self.assertEqual(self.app.store.sync_status(), sync_before)

@@ -4,8 +4,19 @@
 
 ## 未发布 / Unreleased
 
+### 简体中文
+
+- 「外观」可整套切换小驴、办公室猫或导入的主题，也可单独搭配配色和桌宠。Web 与 Mac 浮窗共享选择，桌宠动画在收起与展开时保持相同大小。
+- 「外观」提供可下载的示例 ZIP。仓库里的办公室猫素材和双语指南可以直接用来做新主题。
 - Mac 浮窗比较实际时薪和理论时薪、今日实际工时和设置中的每日标准工时。两项差值各自跟随对应的显示开关。
+- 后端按接口、采集、计算和存储整理到 `backend/`，现有启动入口可继续使用。
+
+### English
+
+- Appearance switches between matching palettes and pets as a theme, with separate controls for custom combinations. Web and Mac share the selection, and animated pets stay the same size when the widget expands.
+- Appearance offers a downloadable example ZIP. The repository includes the Office Cat assets and a bilingual guide for building your own theme.
 - The Mac widget compares effective pay with the theoretical rate and today's hours with the configured standard daily hours. Each percentage follows its own visibility setting.
+- Backend code now lives under `backend/`, with dedicated modules for HTTP, collection, calculations, and storage. Existing launch commands still work.
 
 ## 0.2.1 · 本机预览 / Local preview
 

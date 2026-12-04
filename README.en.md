@@ -38,6 +38,8 @@ The Mac development preview puts today’s hours, rates, and pause button in a f
 
 The menu-bar app and floating window are available as a [build-from-source preview](macos/README.md). The interface supports English and Simplified Chinese. Animations follow the macOS Reduce Motion setting.
 
+Open **Appearance** to switch between the donkey and Office Cat themes, each with its own palette and animations. You can also mix and match or import your own ZIP pack. [Office Cat example source](static/appearance/cat) · [Theme development guide](docs/APPEARANCE.md)
+
 ## Where is my data?
 
 Pay, hours, and corrections live in local SQLite storage. The default directory is `~/Library/Application Support/HourlyRate/`. The dashboard runs on a local address and requires no account. Use SQLite or JSON for backup and restore, or CSV for daily totals. The [data guide (Chinese)](docs/USER_GUIDE.md#数据传到哪里) also covers exports and moving older data directories.

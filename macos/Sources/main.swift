@@ -57,6 +57,7 @@ private struct PetHiddenHint: View {
     static let size = NSSize(width: 342, height: 134)
     let restore: () -> Void
     let dismiss: () -> Void
+    var skin: PetSkin?
     @Environment(\.colorScheme) private var colorScheme
 
     private let coral = Color(red: 0.95, green: 0.56, blue: 0.49)
@@ -67,13 +68,13 @@ private struct PetHiddenHint: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 14)
         HStack(spacing: 12) {
-            DonkeyPoseArtwork(pose: .packed)
+            PetSkinArtwork(pose: .packed, skin: skin)
                 .frame(width: 82, height: 48)
                 .frame(width: 90, height: 92)
                 .background(coral.opacity(0.18), in: RoundedRectangle(cornerRadius: 12))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
-                Text(L("小驴躲起来了", "Your donkey is tucked away"))
+                Text(L("桌宠躲起来了", "Your pet is tucked away"))
                     .font(.system(size: 15, weight: .bold))
                     .accessibilityAddTraits(.isHeader)
                 Text(L("也可以从菜单栏的小驴图标找回。", "Find it again from the donkey icon in the menu bar."))
@@ -153,7 +154,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     private var lastDashboard: ServiceBridge.Dashboard?
     private var starting = false
     private var grantCheckActive = false
-    private var pendingSettingsOpen = false
+    private var pendingDashboardPanel: String?
+    private var requestedPetPoses: [String: String] = [:]
+    private var petArtworkTask: Task<Void, Never>?
     private var generation = 0
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -218,6 +221,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
         menu.addItem(.separator())
         addMenu(menu, L("打开仪表盘", "Open Dashboard"), #selector(openDashboardAction), "")
         addMenu(menu, L("设置…", "Settings…"), #selector(openSettingsAction), ",")
+        addMenu(menu, L("外观…", "Appearance…"), #selector(openAppearanceAction), "")
         let grant = addMenu(menu, L("检查仪表盘授权中…", "Checking dashboard authorization…"), #selector(reauthorizeDashboardAction), "")
         grant.isEnabled = false
         browserGrantItem = grant
@@ -257,6 +261,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
             switch item.action {
             case #selector(openDashboardAction): item.title = L("打开仪表盘", "Open Dashboard")
             case #selector(openSettingsAction): item.title = L("设置…", "Settings…")
+            case #selector(openAppearanceAction): item.title = L("外观…", "Appearance…")
             case #selector(toggleEdgeHideAction): item.title = L("靠边自动隐藏", "Auto-hide at Screen Edge")
             case #selector(reconnectAction): item.title = L("重新连接", "Reconnect")
             case #selector(quitAction): item.title = L("退出浮窗（不停止后台）", "Quit Floating App (keep service)")
@@ -277,6 +282,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
 
     @objc private func openDashboardAction() { openDashboard() }
     @objc private func openSettingsAction() { openTrackingSettings() }
+    @objc private func openAppearanceAction() { openDashboardPanel("appearance") }
 
     func menuWillOpen(_ menu: NSMenu) { updatePetVisibilityItem() }
 
@@ -313,7 +319,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
         let key = "hourly.menuBar.hideHintShown.v2"
         guard pet.window?.isVisible == false, !UserDefaults.standard.bool(forKey: key) else { return }
         let content = PetHiddenHint(restore: { [weak self] in self?.showPet() },
-                                    dismiss: { [weak self] in self?.dismissHideHint() })
+                                    dismiss: { [weak self] in self?.dismissHideHint() }, skin: model.skin)
         let size = PetHiddenHint.size
         let popoverShown: Bool
         if let button = statusItem?.button, button.window?.isVisible == true {
@@ -421,6 +427,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
         if model.showTime != showTime { model.showTime = showTime }
         if !model.privacyAvailable { model.privacyAvailable = true }
         applyLanguagePreference(value.language)
+        applyAppearance(value.appearance)
+    }
+
+    private func applyAppearance(_ value: ServiceBridge.Appearance?) {
+        let mode: ColorScheme? = switch value?.selection.mode {
+        case "light": .light
+        case "dark": .dark
+        default: nil
+        }
+        if model.colorMode != mode { model.colorMode = mode }
+        let palettes = value?.palette.colors?.mapValues { PetPalette(surface: $0.surface, text: $0.text, accent: $0.accent) } ?? [:]
+        if model.palettes != palettes { model.palettes = palettes }
+        let poses = value?.pet.poses ?? [:]
+        guard poses != requestedPetPoses else { return }
+        requestedPetPoses = poses
+        petArtworkTask?.cancel()
+        model.skin = nil
+        guard let client, poses["idle"] != nil else { return }
+        petArtworkTask = Task {
+            var artwork: [String: PetRaster] = [:]
+            var images: [String: PetRaster] = [:]
+            for (pose, path) in poses {
+                guard !Task.isCancelled else { return }
+                if images[path] == nil, let data = try? await client.appearanceAsset(path) {
+                    images[path] = PetRaster(data: data, animated: path.hasSuffix(".gif"))
+                }
+                artwork[pose] = images[path]
+            }
+            guard !Task.isCancelled, requestedPetPoses == poses else { return }
+            if artwork["idle"] != nil { model.skin = PetSkin(poses: artwork) }
+            else { requestedPetPoses = [:] }
+        }
     }
 
     private func refreshDisplayPreferences() {
@@ -504,7 +542,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
                 self.starting = false
                 self.refresh()
                 self.refreshDisplayPreferences()
-                if openDashboardAfter || self.pendingSettingsOpen { self.openDashboard() }
+                if openDashboardAfter || self.pendingDashboardPanel != nil { self.openDashboard() }
             } catch {
                 self.client = nil
                 self.starting = false
@@ -649,37 +687,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     }
 
     private func openTrackingSettings() {
-        pendingSettingsOpen = true
-        openDashboard()
-        if let webView, !webView.isLoading { attemptOpenSettings(webView) }
+        openDashboardPanel("settings")
     }
 
-    private func attemptOpenSettings(_ view: WKWebView) {
-        guard pendingSettingsOpen, view === webView else { return }
-        pendingSettingsOpen = false
+    private func openDashboardPanel(_ panel: String) {
+        pendingDashboardPanel = panel
+        openDashboard()
+        if let webView, !webView.isLoading { attemptOpenDashboardPanel(webView) }
+    }
+
+    private func attemptOpenDashboardPanel(_ view: WKWebView) {
+        guard let panel = pendingDashboardPanel, view === webView else { return }
+        pendingDashboardPanel = nil
         let script = """
         for (let i = 0; i < 25; i++) {
-          const settings = document.getElementById('settings-dialog');
-          if (settings && settings.open) return 'opened';
-          const history = document.getElementById('manual-dialog');
-          if (history && history.open) return 'history';
-          const button = document.getElementById('open-settings');
+          const target = document.getElementById(panel + '-dialog');
+          if (target?.open) return 'opened';
+          if (document.querySelector('dialog[open]')) return 'blocked';
+          const button = document.getElementById('open-' + panel);
           if (!button) return 'unavailable';
           button.click();
-          if (settings && settings.open) return 'opened';
+          if (target?.open) return 'opened';
           await new Promise(resolve => setTimeout(resolve, 200));
         }
         return 'unavailable';
         """
-        view.callAsyncJavaScript(script, arguments: [:], in: nil, in: .page) { result in
+        view.callAsyncJavaScript(script, arguments: ["panel": panel], in: nil, in: .page) { result in
             let value: String?
             if case .success(let output) = result { value = output as? String } else { value = nil }
             guard value != "opened" else { return }
             let alert = NSAlert()
-            alert.messageText = L("打开设置", "Open Settings")
-            alert.informativeText = value == "history"
-                ? L("请先保存或关闭工作历史，再点击仪表盘右上角的设置。", "Save or close Work History, then choose Settings in the dashboard.")
-                : L("请在仪表盘右上角点击设置。", "Choose Settings in the top right of the dashboard.")
+            alert.messageText = panel == "appearance" ? L("打开外观", "Open Appearance") : L("打开设置", "Open Settings")
+            alert.informativeText = value == "blocked"
+                ? L("请先保存或关闭当前窗口，再从菜单栏重新打开。", "Save or close the current dialog, then try again from the menu bar.")
+                : L("请在仪表盘右上角打开。", "Open it from the top right of the dashboard.")
             alert.addButton(withTitle: L("确定", "OK"))
             alert.runModal()
         }
@@ -800,7 +841,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
         // Do not reload a possibly edited form: report the failure and offer an
         // explicit reauthorization action instead. Never return the token to Swift.
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.checkBrowserGrant() }
-        attemptOpenSettings(webView)
+        attemptOpenDashboardPanel(webView)
     }
 
     private func checkBrowserGrant() {

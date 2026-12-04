@@ -38,6 +38,8 @@ Mac 开发预览把当天的工时、时薪和暂停按钮放进一个浮窗。�
 
 菜单栏和浮窗目前需要[从源码构建](macos/README.md)。界面支持简体中文和英语，动画遵循 macOS 的「减少动态效果」。
 
+在「外观」里可以整套换成小驴或办公室猫，预览工作、休息和睡觉的动作。也可以单独调整配色和桌宠，或导入自己的 ZIP。[办公室猫示例源码](static/appearance/cat) · [主题开发指南](docs/APPEARANCE.md)
+
 ## 数据留在哪儿？
 
 薪资、工时和手动修正保存在本机 SQLite，默认目录是 `~/Library/Application Support/HourlyRate/`。浏览器通过本机地址访问，无需注册账号。SQLite 和 JSON 可备份、恢复，CSV 可导出每日汇总。授权、旧版目录迁移和导出细节见[使用指南](docs/USER_GUIDE.md#数据传到哪里)。

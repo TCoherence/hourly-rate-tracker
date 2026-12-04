@@ -9,9 +9,9 @@ import time
 import unittest
 from unittest.mock import patch
 
-from data_directory import (DirectoryError, default_paths, locked_data_directory, migrate_default_directory,
+from backend.storage.data_directory import (DirectoryError, default_paths, locked_data_directory, migrate_default_directory,
                             recover_default_directory, resolve_data_directory)
-from instance import InstanceLock
+from backend.storage.instance import InstanceLock
 
 
 class DataDirectoryTests(unittest.TestCase):
@@ -82,7 +82,7 @@ class DataDirectoryTests(unittest.TestCase):
         self.assertEqual((self.new / 'new').read_text(), 'new')
 
     def test_recover_after_interruption_before_move(self):
-        with patch('data_directory._rename_exclusive', side_effect=OSError('test failure')):
+        with patch('backend.storage.data_directory._rename_exclusive', side_effect=OSError('test failure')):
             with self.assertRaises(OSError):
                 migrate_default_directory(home=self.home)
         self.assertTrue(self.marker.exists())
@@ -93,7 +93,7 @@ class DataDirectoryTests(unittest.TestCase):
 
     def test_recover_after_move_before_alias(self):
         (self.old / 'record').write_text('fake history')
-        with patch('data_directory.os.symlink', side_effect=OSError('test failure')):
+        with patch('backend.storage.data_directory.os.symlink', side_effect=OSError('test failure')):
             with self.assertRaises(OSError):
                 migrate_default_directory(home=self.home)
         self.assertTrue(self.marker.exists())
@@ -106,7 +106,7 @@ class DataDirectoryTests(unittest.TestCase):
         self.assertFalse(self.marker.exists())
 
     def test_recover_after_alias_before_marker_removed(self):
-        with patch('data_directory._remove_marker', side_effect=OSError('test failure')):
+        with patch('backend.storage.data_directory._remove_marker', side_effect=OSError('test failure')):
             with self.assertRaises(OSError):
                 migrate_default_directory(home=self.home)
         self.assertTrue(self.old.is_symlink())
@@ -116,7 +116,7 @@ class DataDirectoryTests(unittest.TestCase):
         self.assertEqual(resolve_data_directory(home=self.home), self.new.resolve())
 
     def test_recovery_refuses_conflict_and_active_target(self):
-        with patch('data_directory.os.symlink', side_effect=OSError('test failure')):
+        with patch('backend.storage.data_directory.os.symlink', side_effect=OSError('test failure')):
             with self.assertRaises(OSError):
                 migrate_default_directory(home=self.home)
         with InstanceLock(self.new):
@@ -129,7 +129,7 @@ class DataDirectoryTests(unittest.TestCase):
         self.assertTrue(self.new.exists())
 
     def test_resolution_and_lock_wait_for_guarded_migration(self):
-        import data_directory
+        from backend.storage import data_directory
         original = data_directory._rename_exclusive
         moving = threading.Event()
         release = threading.Event()
@@ -142,7 +142,7 @@ class DataDirectoryTests(unittest.TestCase):
             original(old, new)
         def move():
             try:
-                with patch('data_directory._rename_exclusive', side_effect=delayed_move):
+                with patch('backend.storage.data_directory._rename_exclusive', side_effect=delayed_move):
                     migrate_default_directory(home=self.home)
             except BaseException as error:
                 errors.append(error)

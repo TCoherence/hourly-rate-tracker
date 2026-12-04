@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
-from app import Application
+from backend.application import Application
 
 ZONE = ZoneInfo('America/Los_Angeles')
 DAY = '2026-11-15'
@@ -21,9 +21,9 @@ class ActiveTrackingTests(unittest.TestCase):
         self.tmp.cleanup()
     def observe(self, timestamp, state):
         self.app.store.record(timestamp, state)
-        self.app.last_checked, self.app.state = timestamp, state
+        self.app.collector.last_checked, self.app.collector.state = timestamp, state
     def detail(self, now):
-        with patch('app.time.time', return_value=now):
+        with patch('time.time', return_value=now):
             return self.app.history_day(DAY)
     def test_connected_run_uses_published_cutoff_and_keeps_pending(self):
         self.observe(at(8,0), 'disconnected')
@@ -45,22 +45,22 @@ class ActiveTrackingTests(unittest.TestCase):
         self.app.store.sync(at(9))
         self.assertIsNotNone(self.detail(at(9,0,15))['active_tracking'])
         self.assertIsNone(self.detail(at(9,1))['active_tracking'])
-        self.app.system_sleeping = True
+        self.app.collector.system_sleeping = True
         self.assertIsNone(self.detail(at(9,0,15))['active_tracking'])
-        self.app.system_sleeping = False
-        self.app.state = 'unknown'
+        self.app.collector.system_sleeping = False
+        self.app.collector.state = 'unknown'
         self.assertIsNone(self.detail(at(9,0,15))['active_tracking'])
-        self.app.state = 'disconnected'
+        self.app.collector.state = 'disconnected'
         self.assertIsNone(self.detail(at(9,0,15))['active_tracking'])
         self.app.store.save_settings({'tracking_enabled':False})
-        self.app.state = 'connected'
+        self.app.collector.state = 'connected'
         self.assertIsNone(self.detail(at(9,0,15))['active_tracking'])
     def test_open_power_event_and_prior_day_are_not_currently_connected(self):
         self.observe(at(9), 'connected')
         self.app.store.sync(at(9))
-        with patch('app.time.time', return_value=at(9,0,15)):
+        with patch('time.time', return_value=at(9,0,15)):
             self.assertIsNone(self.app.history_day('2026-11-14')['active_tracking'])
-        self.app.power_events.put(('sleep', at(9,0,10), 'connected', at(9)))
+        self.app.collector.power_events.put(('sleep', at(9,0,10), 'connected', at(9)))
         self.assertIsNone(self.detail(at(9,0,15))['active_tracking'])
     def test_gap_and_short_sleep_prevent_claiming_older_run(self):
         self.observe(at(9), 'connected')
@@ -88,12 +88,12 @@ class ActiveTrackingTests(unittest.TestCase):
         for minute, second in ((4,0),(4,15),(4,30),(4,45),(5,0)):
             self.observe(at(10,minute,second), 'connected')
         self.app.store.sync(at(10,5))
-        self.app.state = 'unknown'
+        self.app.collector.state = 'unknown'
         snapshot = self.detail(at(10,5,5))
         self.observe(at(10,5,15), 'connected')
         payload = {'date': DAY, 'kind':'intervals_override', 'intervals':[],
                    'edit_cutoff':int(snapshot['edit_cutoff']), 'edit_revision':snapshot['edit_revision']}
-        with patch('app.time.time', return_value=at(10,5,20)):
+        with patch('time.time', return_value=at(10,5,20)):
             with self.assertRaisesRegex(ValueError, '进行中'):
                 self.app.save_manual_entries([payload])
     def test_save_cannot_override_active_run_or_discard_prior_correction(self):
@@ -102,7 +102,7 @@ class ActiveTrackingTests(unittest.TestCase):
         self.app.store.sync(at(9,0,15))
         revision = self.app.store.manual_revision(DAY)
         unsafe = {'date': DAY, 'kind':'intervals_override', 'intervals':[], 'edit_cutoff':int(at(9,1)), 'edit_revision':revision}
-        with patch('app.time.time', return_value=at(9,1)):
+        with patch('time.time', return_value=at(9,1)):
             with self.assertRaisesRegex(ValueError, '进行中'):
                 self.app.save_manual_entries([unsafe])
         # A correction already saved before this version must never silently be truncated.
@@ -111,7 +111,7 @@ class ActiveTrackingTests(unittest.TestCase):
         old = self.app.store.manual_entries()
         self.assertTrue(self.detail(at(9,0,30))['active_tracking']['save_blocked'])
         candidate = {'date': DAY, 'kind':'intervals_override', 'intervals':[], 'edit_cutoff':int(at(9)), 'edit_revision':self.app.store.manual_revision(DAY)}
-        with patch('app.time.time', return_value=at(9,0,30)):
+        with patch('time.time', return_value=at(9,0,30)):
             with self.assertRaisesRegex(ValueError, '先前修正'):
                 self.app.save_manual_entries([candidate])
             with self.assertRaisesRegex(ValueError, '先撤销'):

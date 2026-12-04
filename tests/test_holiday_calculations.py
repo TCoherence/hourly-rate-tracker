@@ -6,8 +6,8 @@ import unittest
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from core import calendar_month, summarize
-from holidays import day_kind
+from backend.domain.core import calendar_month, summarize
+from backend.domain.holidays import day_kind
 
 ZONE = ZoneInfo('America/Los_Angeles')
 SETTINGS = {'annual_salary': 208800, 'timezone': str(ZONE),

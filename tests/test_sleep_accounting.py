@@ -8,8 +8,8 @@ import unittest
 from zoneinfo import ZoneInfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from core import summarize
-from store import Store, validate_settings
+from backend.domain.core import summarize
+from backend.storage.store import Store, validate_settings
 
 ZONE = ZoneInfo('America/Los_Angeles')
 SETTINGS = {'annual_salary': 208800, 'timezone': 'America/Los_Angeles',

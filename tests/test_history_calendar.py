@@ -4,7 +4,7 @@ from datetime import datetime, date
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 from tempfile import TemporaryDirectory
-from app import Application
+from backend.application import Application
 
 ZONE = ZoneInfo('America/Los_Angeles')
 NOW = datetime(2037, 11, 12, 22, tzinfo=ZONE).timestamp()
@@ -24,7 +24,7 @@ class HistoryCalendarTests(unittest.TestCase):
                 for offset in range(0, 3601, 30):
                     app.store.record(vpn_start + offset, 'connected')
                 app.store.sync(NOW)
-                with patch('app.time.time', return_value=NOW):
+                with patch('time.time', return_value=NOW):
                     history = {day['date']: day for day in app.history_month('2037-11')['days']}
                     dashboard = {day['date']: day for day in app.dashboard('month')['summary']['days']}
                     for key in ('work_hours', 'status', 'vpn_work_hours', 'manual_kind'):

@@ -7,7 +7,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from core import summarize
+from backend.domain.core import summarize
 
 FIXTURES = ROOT / 'tests' / 'fixtures' / 'portable_calculations.json'
 

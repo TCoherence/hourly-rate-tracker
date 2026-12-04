@@ -3,7 +3,7 @@ from datetime import date, datetime
 from unittest import TestCase
 from zoneinfo import ZoneInfo
 
-from core import calendar_month, history_day, night_pause_state, summarize
+from backend.domain.core import calendar_month, history_day, night_pause_state, summarize
 
 ZONE = ZoneInfo('America/Los_Angeles')
 BASE = {'timezone': str(ZONE), 'annual_salary': 208800,

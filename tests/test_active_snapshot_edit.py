@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
-from app import Application
+from backend.application import Application
 
 ZONE = ZoneInfo('America/Los_Angeles')
 DAY = '2026-11-15'
@@ -30,10 +30,10 @@ class ActiveSnapshotEditTests(unittest.TestCase):
 
     def observe(self, ts, state='connected'):
         self.app.store.record(ts, state)
-        self.app.last_checked, self.app.state = ts, state
+        self.app.collector.last_checked, self.app.collector.state = ts, state
 
     def snapshot(self, now=at(9, 3, 20)):
-        with patch('app.time.time', return_value=now):
+        with patch('time.time', return_value=now):
             return self.app.history_day(DAY)
 
     def entry(self, snapshot):
@@ -46,7 +46,7 @@ class ActiveSnapshotEditTests(unittest.TestCase):
                 'active_settings_revision': snapshot['active_settings_revision']}
 
     def save(self, entry, now=at(9, 3, 20)):
-        with patch('app.time.time', return_value=now):
+        with patch('time.time', return_value=now):
             return self.app.save_manual_entries([entry])
 
     def test_correction_only_applies_to_published_snapshot_then_auto_continues(self):
@@ -82,7 +82,7 @@ class ActiveSnapshotEditTests(unittest.TestCase):
         self.assertEqual(self.app.store.manual_entries(), [])
 
     def test_previous_correction_and_its_tail_can_be_edited_without_resurrection(self):
-        with patch('app.time.time', return_value=at(9, 3, 20)):
+        with patch('time.time', return_value=at(9, 3, 20)):
             self.app.store.save_manual_entries([{'date': DAY, 'kind': 'intervals_override',
                 'edit_cutoff': int(at(9, 1)), 'edit_revision': self.app.store.manual_revision(DAY),
                 'intervals': [{'start':'09:00', 'end':'09:02'}], 'present_end':'09:02'}], now=at(9, 3, 20))
@@ -98,8 +98,8 @@ class ActiveSnapshotEditTests(unittest.TestCase):
     def test_pause_sleep_rule_change_and_concurrent_edit_reject_old_snapshot(self):
         snapshot = self.snapshot()
         entry = self.entry(snapshot)
-        with patch('app.time.time', return_value=at(9, 3, 22)):
-            self.app.set_manual_pause(True)
+        with patch('time.time', return_value=at(9, 3, 22)):
+            self.app.collector.set_manual_pause(True)
         with self.assertRaisesRegex(ValueError, '状态或时区'):
             self.save(entry, at(9, 3, 23))
         self.assertEqual(self.app.store.manual_entries(), [])
@@ -107,10 +107,10 @@ class ActiveSnapshotEditTests(unittest.TestCase):
     def test_sleep_event_or_changed_configuration_rejects_snapshot(self):
         snapshot = self.snapshot()
         entry = self.entry(snapshot)
-        self.app.power_events.put(('sleep', at(9, 3, 21), 'connected', at(9, 3, 15)))
+        self.app.collector.power_events.put(('sleep', at(9, 3, 21), 'connected', at(9, 3, 15)))
         with self.assertRaisesRegex(ValueError, '状态或时区'):
             self.save(entry, at(9, 3, 22))
-        self.app.power_events.get_nowait()
+        self.app.collector.power_events.get_nowait()
         self.app.store.save_settings({'pause_on_sleep': False})
         with self.assertRaisesRegex(ValueError, '状态或时区'):
             self.save(entry, at(9, 3, 22))

@@ -257,6 +257,7 @@
     if (typeof session.csrf_token !== "string" || !session.csrf_token) throw new Error(t("本机连接信息不完整，请稍后重试。"));
     return session.csrf_token;
   }
+  const appearance = window.hourlyAppearance?.connect(authHeaders, currentCsrf);
   // Display state is shared by all authorized local surfaces, but is kept
   // separate from work settings and never updates the work database.
   let displayCurrent = null, displayEpoch = null, displayRevision = -1;
@@ -495,6 +496,7 @@
     const mood = trackingMood(collector, tracking, ready);
     donkey.dataset.mood = mood;
     donkey.dataset.active = mood === "work" ? "true" : "false";
+    appearance?.setMood(mood);
   }
   async function load() {
     const requestSequence = ++loadSequence;

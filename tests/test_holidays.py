@@ -11,11 +11,12 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app import Application, LocalServer, handler_for
-from binary_backup import validate_sqlite_backup
-from exporting import json_backup, validate_backup
-from holidays import day_kind, holiday_month, preset_holidays
-from store import Store, validate_settings
+from backend.application import Application
+from backend.http import LocalServer, handler_for
+from backend.storage.binary_backup import validate_sqlite_backup
+from backend.storage.exporting import json_backup, validate_backup
+from backend.domain.holidays import day_kind, holiday_month, preset_holidays
+from backend.storage.store import Store, validate_settings
 
 
 class HolidayPresetTests(unittest.TestCase):

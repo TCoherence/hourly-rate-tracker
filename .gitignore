@@ -18,6 +18,8 @@ access.json
 access.json.tmp
 browser-authorizations.json
 display-preferences.json
+appearance.json
+appearance-packs/
 .hourly-auth-*
 hourly-rate-backup*.json
 hourly-rate-daily*.csv

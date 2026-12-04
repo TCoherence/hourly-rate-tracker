@@ -190,7 +190,8 @@ class ServiceBridgeIntegrationTests(unittest.TestCase):
         # Exercise the actual HTTP handler and SQLite store with a fake detector.
         # The directory, session credentials and listener are all disposable.
         from datetime import datetime, timedelta, timezone
-        from app import Application, LocalServer, handler_for
+        from backend.application import Application
+        from backend.http import LocalServer, handler_for
 
         directory = Path(self.data.name) / "application"
         app = Application(directory, detector=lambda _: ("connected", "fixture"))
@@ -201,8 +202,8 @@ class ServiceBridgeIntegrationTests(unittest.TestCase):
         app.store.save_manual_entries([{"date": date, "kind": "intervals",
                                         "intervals": [{"start": "01:00", "end": "02:00"}],
                                         "note": "synthetic"}])
-        app.sample()
-        app.sync()
+        app.collector.sample()
+        app.collector.sync()
         previous = app.store.export_snapshot()
         server = LocalServer(("127.0.0.1", 0), handler_for(app))
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
@@ -230,8 +231,8 @@ class ServiceBridgeIntegrationTests(unittest.TestCase):
             self.assertGreaterEqual(pauses[0]["end"], pauses[0]["start"])
             # After resume the same collector can still take and publish a
             # further simulated VPN sample, independent of the boundaries.
-            app.sample()
-            app.sync()
+            app.collector.sample()
+            app.collector.sync()
             sampled = app.store.export_snapshot()["observations"]
             self.assertEqual(len(sampled), len(after["observations"]) + 1)
             self.assertEqual(sampled[-1]["state"], "connected")

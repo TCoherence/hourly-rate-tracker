@@ -116,7 +116,6 @@
   const media = window.matchMedia("(prefers-color-scheme: dark)");
   const validPreference = value => ["system", "light", "dark"].includes(value);
   let preference = "system";
-  let control;
 
   try {
     const saved = window.localStorage.getItem(storageKey);
@@ -129,7 +128,6 @@
     document.documentElement.dataset.theme = preference === "system"
       ? (media.matches ? "dark" : "light") : preference;
     document.documentElement.dataset.themePreference = preference;
-    if (control) control.value = preference;
   }
 
   // This script runs before the stylesheet to avoid a light first frame.
@@ -147,19 +145,17 @@
     applyTheme();
   });
 
-  document.addEventListener("DOMContentLoaded", () => {
-    control = document.getElementById("theme-mode");
-    if (!control) return;
-    control.value = preference;
-    control.addEventListener("change", () => {
-      if (!validPreference(control.value)) return;
-      preference = control.value;
+  window.hourlyTheme = {
+    current: () => preference,
+    applyShared(value) {
+      if (!validPreference(value) || value === preference) return;
+      preference = value;
       applyTheme();
       try {
         window.localStorage.setItem(storageKey, preference);
       } catch (_) {
         // Keep the selected appearance for this page even without storage.
       }
-    });
-  });
+    },
+  };
 })();

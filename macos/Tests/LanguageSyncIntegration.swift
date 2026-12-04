@@ -18,7 +18,7 @@ import WebKit
         func preferences(_ hideNumbers: Bool, _ hideTime: Bool, revision: Int) -> ServiceBridge.DisplayPreferences {
             ServiceBridge.DisplayPreferences(numbersHidden: hideNumbers, timeHidden: hideTime,
                 language: "system", languageInitialized: true, revision: revision,
-                numbersRevision: revision, timeRevision: revision, epoch: epoch)
+                numbersRevision: revision, timeRevision: revision, epoch: epoch, appearance: nil)
         }
         let hidden = preferences(true, true, revision: 0)
         delegate.applyDisplayPreferences(hidden)
@@ -98,6 +98,8 @@ import WebKit
                 try await Task.sleep(for: .milliseconds(50))
             }
             guard opened else { throw Failure.timeout }
+            _ = try await view.evaluateJavaScript("document.getElementById('settings-dialog').close()")
+            try await checkAppearance(delegate, menu: menu, bridge: bridge, view: view)
             view.window?.close()
             delegate.pet.close()
             print("LANGUAGE_SYNC_INTEGRATION_OK")
@@ -105,5 +107,138 @@ import WebKit
             fputs("Isolated language integration failed: \(error)\n", stderr)
             exit(1)
         }
+    }
+
+    @MainActor static func checkAppearance(_ delegate: AppDelegate, menu: NSMenu, bridge: ServiceBridge, view: WKWebView) async throws {
+        guard let item = menu.items.first(where: { $0.title == "Appearance…" }), let action = item.action,
+              NSApp.sendAction(action, to: item.target, from: item) else { throw Failure.missingMenu }
+        let ready = "document.getElementById('appearance-dialog')?.open && !document.getElementById('appearance-theme').disabled && document.getElementById('appearance-theme').options.length > 2"
+        for _ in 0..<100 {
+            if (try? await view.evaluateJavaScript(ready)) as? Bool == true { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard try await view.evaluateJavaScript(ready) as? Bool == true else { throw Failure.timeout }
+        _ = try await view.evaluateJavaScript("""
+          if (document.getElementById('appearance-advanced').open) throw new Error('Individual controls should start collapsed');
+          for (const [name, value] of Object.entries({theme:'cat',mode:'dark'})) {
+            const input = document.getElementById('appearance-' + name);
+            input.value = value;
+            input.dispatchEvent(new Event('change'));
+          }
+          document.getElementById('appearance-apply').click();
+          true;
+        """)
+        for _ in 0..<100 {
+            delegate.refreshDisplayPreferences()
+            if delegate.model.skin?.poses["work"]?.animation != nil { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let appearance = try await bridge.displayPreferences().appearance
+        precondition(appearance?.pet.poses?["idle"] == "/api/appearance/assets/cat/idle.png")
+        precondition(delegate.model.skin?.poses["work"]?.animation != nil)
+        precondition(delegate.model.skin?.poses["docked"]?.still != nil)
+        precondition(delegate.model.palettes["dark"]?.accent == "#90ded3" && delegate.model.colorMode == .dark)
+        let updated = try await view.evaluateJavaScript("document.documentElement.hasAttribute('data-custom-palette') && document.getElementById('work-pet-image').src.includes('/cat/') && document.getElementById('work-pet-image').naturalWidth > 0 && document.getElementById('work-donkey').hasAttribute('hidden')")
+        precondition(updated as? Bool == true)
+        try await checkCatLayout(delegate)
+
+        let importScript = """
+          document.getElementById('open-appearance').click();
+          const upload = document.getElementById('appearance-import');
+          for (let i = 0; i < 100 && upload.disabled; i++) await new Promise(resolve => setTimeout(resolve, 50));
+          const response = await fetch('/api/appearance/example.zip');
+          if (!response.ok) return 'download-' + response.status;
+          const files = new DataTransfer();
+          files.items.add(new File([await response.blob()], 'example.zip', {type:'application/zip'}));
+          const input = document.getElementById('appearance-file');
+          input.files = files.files;
+          input.dispatchEvent(new Event('change'));
+          for (let i = 0; i < 100; i++) {
+            if (document.getElementById('appearance-message').dataset.code === 'imported') {
+              if (!/^[a-f0-9]{64}$/.test(document.getElementById('appearance-theme').value)) return 'missing-theme-pair';
+              document.getElementById('appearance-advanced').open = true;
+              const palette = document.getElementById('appearance-palette');
+              palette.value = 'original';
+              palette.dispatchEvent(new Event('change'));
+              if (document.getElementById('appearance-theme').value !== '') return 'missing-custom-mix';
+              document.getElementById('appearance-apply').click();
+              return 'imported';
+            }
+            await new Promise(resolve => setTimeout(resolve, 50));
+          }
+          return 'import-' + (document.getElementById('appearance-error').dataset.code || 'timeout');
+        """
+        let imported: Any = try await withCheckedThrowingContinuation { continuation in
+            view.callAsyncJavaScript(importScript, arguments: [:], in: nil, in: .page) { result in
+                continuation.resume(with: result)
+            }
+        }
+        precondition(imported as? String == "imported", "ZIP import failed: \(imported)")
+        for _ in 0..<100 {
+            delegate.refreshDisplayPreferences()
+            if delegate.model.palettes.isEmpty && delegate.model.skin?.poses["work"]?.animation != nil { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        precondition(delegate.model.palettes.isEmpty && delegate.model.skin?.poses["work"]?.animation != nil)
+        let stored = try await bridge.displayPreferences().appearance
+        precondition(stored?.pet.poses?["idle"]?.range(of: #"/assets/[a-f0-9]{64}/idle\.png$"#, options: .regularExpression) != nil)
+        print("APPEARANCE_SYNC_INTEGRATION_OK")
+    }
+
+    @MainActor static func checkCatLayout(_ delegate: AppDelegate) async throws {
+        guard let window = delegate.pet.window, let screen = NSScreen.main, let content = window.contentView else {
+            throw Failure.missingMenu
+        }
+        delegate.model.status = .recording
+        window.setFrameOrigin(NSPoint(x: screen.visibleFrame.midX - 64, y: screen.visibleFrame.midY))
+        let anchor = window.frame
+
+        // Measure pixels of the orange coat in the drawn AppKit window. A
+        // valid model and a nominal SwiftUI frame can both miss GIF overflow.
+        func paintedCat(_ name: String) throws -> NSRect {
+            content.layoutSubtreeIfNeeded()
+            content.displayIfNeeded()
+            guard let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { throw Failure.missingMenu }
+            content.cacheDisplay(in: content.bounds, to: bitmap)
+            if let directory = ProcessInfo.processInfo.environment["HOURLY_CAT_SCREENSHOTS"] {
+                try bitmap.representation(using: .png, properties: [:])?
+                    .write(to: URL(fileURLWithPath: directory).appendingPathComponent(name + ".png"))
+            }
+            var minX = bitmap.pixelsWide, minY = bitmap.pixelsHigh, maxX = -1, maxY = -1
+            for y in 0..<bitmap.pixelsHigh {
+                for x in 0..<bitmap.pixelsWide {
+                    guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB),
+                          color.redComponent > 0.72, color.greenComponent > 0.38, color.greenComponent < 0.69,
+                          color.blueComponent < 0.42, color.alphaComponent > 0.95 else { continue }
+                    minX = min(minX, x); maxX = max(maxX, x)
+                    minY = min(minY, y); maxY = max(maxY, y)
+                }
+            }
+            guard maxX > minX, maxY > minY else { throw Failure.missingMenu }
+            let sx = content.bounds.width / CGFloat(bitmap.pixelsWide), sy = content.bounds.height / CGFloat(bitmap.pixelsHigh)
+            return NSRect(x: window.frame.minX + CGFloat(minX) * sx, y: window.frame.maxY - CGFloat(maxY + 1) * sy,
+                          width: CGFloat(maxX - minX + 1) * sx, height: CGFloat(maxY - minY + 1) * sy)
+        }
+
+        try await Task.sleep(for: .milliseconds(250))
+        let compact = try paintedCat("cat-compact")
+        let slot = NSRect(x: anchor.midX - 44, y: anchor.maxY - 50, width: 88, height: 46)
+        precondition(slot.insetBy(dx: -1, dy: -1).contains(compact), "Compact GIF paint escaped its slot: \(compact), expected \(slot)")
+        for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(with: kind, location: NSPoint(x: 64, y: 50), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: kind == .leftMouseUp ? 0 : 1) else { throw Failure.missingMenu }
+            window.sendEvent(event)
+        }
+        try await Task.sleep(for: .milliseconds(250))
+        precondition(window.frame.width == 228, "Clicking the animated pet should open details")
+        let expanded = try paintedCat("cat-expanded")
+        precondition(slot.insetBy(dx: -1, dy: -1).contains(expanded), "Expanded GIF paint escaped its original slot: \(expanded), expected \(slot)")
+        precondition(abs(compact.width - expanded.width) <= 2 && abs(compact.height - expanded.height) <= 2,
+                     "Expanding details should preserve the visible pet size")
+        delegate.model.status = .paused
+        try await Task.sleep(for: .milliseconds(200))
+        let resting = try paintedCat("cat-resting")
+        precondition(slot.insetBy(dx: -1, dy: -1).contains(resting), "The resting GIF should stay in the same slot")
     }
 }

@@ -8,8 +8,9 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from app import Application, LocalServer, handler_for
-import build_preview
+from backend.application import Application
+from backend.http import LocalServer, handler_for
+from scripts import build_preview
 from scripts.build_frontend import ROOT, TARGET, expected_bundle
 
 

@@ -7,8 +7,9 @@ from datetime import datetime, date, timedelta
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
-from app import Application, LocalServer, handler_for
-from core import history_day, summarize
+from backend.application import Application
+from backend.http import LocalServer, handler_for
+from backend.domain.core import history_day, summarize
 
 ZONE = ZoneInfo('America/Los_Angeles')
 NOW = datetime(2026, 11, 14, 12, tzinfo=ZONE).timestamp()
@@ -30,7 +31,7 @@ class HistoryDayTests(unittest.TestCase):
             app = Application(directory, detector=lambda _:('disabled','test'))
             try:
                 self.assertEqual(app.store.manual_entries()[0]['intervals'], spans)
-                with patch('app.time.time', return_value=NOW):
+                with patch('time.time', return_value=NOW):
                     detail = app.history_day('2026-11-13')
                     self.assertEqual(detail['editable_intervals'], spans)
                     connected = [s for s in detail['segments'] if s['state'] == 'connected']
@@ -62,7 +63,7 @@ class HistoryDayTests(unittest.TestCase):
                 override = entry('intervals_override',[{'start':'09:00','end':'11:00'},{'start':'10:30','end':'12:00'}])
                 app.store.save_manual_entries([override], now=NOW)
                 app.store.save_manual_entries([entry('intervals_override',[{'start':'09:00','end':'12:00'}])], now=NOW)
-                with patch('app.time.time',return_value=NOW):
+                with patch('time.time',return_value=NOW):
                     detail=app.history_day('2026-11-13')
                     self.assertTrue(any(s['source']=='manual_override' and s['state']=='disconnected' for s in detail['segments']))
                     self.assertTrue(any(s['source']=='manual_override' and s['state']=='connected' for s in detail['segments']))
@@ -83,7 +84,7 @@ class HistoryDayTests(unittest.TestCase):
                 bad={**entry('intervals_override',[{'start':'09:00','end':'10:00'}]), 'date':'2026-11-14'}
                 with self.assertRaises(ValueError): app.store.save_manual_entries([bad],now=NOW)
                 app.store.save_manual_entries([{'date':'2026-11-13','kind':'daily_total','hours':10}],now=NOW)
-                with patch('app.time.time',return_value=NOW): detail=app.history_day('2026-11-13')
+                with patch('time.time',return_value=NOW): detail=app.history_day('2026-11-13')
                 self.assertIsNone(detail['editable_intervals'])
                 self.assertIn('不能推测',detail['editable_reason'])
             finally: app.close()
@@ -120,7 +121,7 @@ class HistoryDayTests(unittest.TestCase):
                     response=conn.getresponse(); data=json.loads(response.read()); conn.close()
                     return response.status, data
                 self.assertEqual(get('/api/history-day?date=2026-11-13',False)[0],401)
-                with patch('app.time.time',return_value=NOW):
+                with patch('time.time',return_value=NOW):
                     self.assertEqual(get('/api/history-day?date=2026-11-13',True)[0],200)
                     self.assertEqual(get('/api/history-day?date=2026-11-15',True)[0],400)
                     self.assertEqual(get('/api/history-day?date=2026-13-99',True)[0],400)

@@ -10,8 +10,9 @@ import time
 import unittest
 from unittest.mock import patch
 
-from app import Application, LocalServer, handler_for
-from binary_backup import snapshot_file, restore_sqlite_file
+from backend.application import Application
+from backend.http import LocalServer, handler_for
+from backend.storage.binary_backup import snapshot_file
 
 
 class BinaryBackupTests(unittest.TestCase):
@@ -124,7 +125,7 @@ class BinaryBackupTests(unittest.TestCase):
         finally: file.unlink(missing_ok=True)
 
     def test_binary_does_not_inherit_json_size_limit(self):
-        with patch('exporting.MAX_BACKUP_BYTES',10):
+        with patch('backend.storage.exporting.MAX_BACKUP_BYTES',10):
             self.assertEqual(self.request('GET','/api/export?format=json')[0],413)
             self.assertEqual(self.request('GET','/api/export?format=sqlite')[0],200)
 
@@ -132,8 +133,8 @@ class BinaryBackupTests(unittest.TestCase):
         path = snapshot_file(self.app.store)
         try:
             before = self.app.store.export_snapshot()
-            with patch('binary_backup.snapshot_file', side_effect=OSError('disk full')):
-                with self.assertRaises(OSError): restore_sqlite_file(self.app,path)
+            with patch('backend.storage.binary_backup.snapshot_file', side_effect=OSError('disk full')):
+                with self.assertRaises(OSError): self.app.restore_sqlite_backup(path)
             self.assertEqual(self.app.store.export_snapshot(),before)
         finally: path.unlink(missing_ok=True)
 

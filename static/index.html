@@ -29,14 +29,7 @@
             <option value="en">English</option>
           </select>
         </label>
-        <label class="theme-switch">
-          <span class="switch-name" aria-hidden="true">主题</span>
-          <select id="theme-mode" aria-label="外观主题">
-            <option value="system">跟随系统</option>
-            <option value="light">浅色</option>
-            <option value="dark">深色</option>
-          </select>
-        </label>
+        <button class="icon-button" id="open-appearance" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 0 0 0 18h1.5a1.5 1.5 0 0 0 1.2-2.4 1.5 1.5 0 0 1 1.2-2.4H18a3 3 0 0 0 3-3V12a9 9 0 0 0-9-9Z"/><path d="M7.5 12h.01M10 7.8h.01M15 7.8h.01M17.5 11.8h.01" stroke-width="2.8"/></svg><span data-i18n-zh="外观" data-i18n-en="Appearance">外观</span></button>
         <a class="icon-button logs-link" href="/logs.html">实时日志</a>
         <button class="icon-button" id="open-manual" type="button">工作历史</button>
         <button class="icon-button" id="open-settings" type="button" aria-label="打开本机设置"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16M8 4v6M16 14v6"></path></svg><span>设置</span></button>
@@ -107,6 +100,7 @@
             <path d="M119 37a11 11 0 0 0 13 14 10 10 0 1 1-13-14z" fill="#f2d487" stroke="#c2a15b" stroke-width="1.3"/>
           </g>
         </svg>
+        <img class="work-donkey custom-tracking-pet" id="work-pet-image" alt="" hidden>
         <button class="tracking-action" id="manual-pause" type="button" disabled><span id="manual-pause-icon" class="tracking-action-icon" aria-hidden="true">Ⅱ</span><span id="manual-pause-label">暂停计时</span></button>
       </section>
 
@@ -228,6 +222,52 @@
       <footer class="page-footer"><span>时间有边界，数据也有。</span><span>LOCAL FIRST <span class="footer-dot">·</span> MVP 01</span></footer>
     </main>
   </div>
+
+  <dialog class="settings-dialog appearance-dialog" id="appearance-dialog" aria-labelledby="appearance-title">
+    <div class="appearance-content">
+      <header class="dialog-heading"><h2 id="appearance-title" data-i18n-zh="外观" data-i18n-en="Appearance">外观</h2><form method="dialog"><button type="submit" class="close-button" data-i18n-aria-label="关闭">×</button></form></header>
+      <div class="appearance-preview" id="appearance-preview" data-scheme="light">
+        <div class="appearance-sample" aria-hidden="true">
+          <span data-i18n-zh="工时与时薪" data-i18n-en="Hours &amp; pay">工时与时薪</span>
+          <svg viewBox="0 0 120 44"><path class="sample-hours" d="m2 34 17-14 17 5 18-15 17 8 18-13 28 9"/><path class="sample-rate" d="m2 40 17-5 17 1 18-5 17 6 18-8 28 4"/></svg>
+          <div class="appearance-swatches"><i></i><i></i><i></i><i></i><i></i></div>
+        </div>
+        <div class="appearance-mascot" id="appearance-mascot"><img id="appearance-pet-image" alt="" hidden></div>
+      </div>
+      <fieldset class="appearance-poses" id="appearance-poses">
+        <legend class="visually-hidden" data-i18n-zh="预览桌宠动作" data-i18n-en="Preview pet actions">预览桌宠动作</legend>
+        <button type="button" data-pet-pose="idle" aria-pressed="false"><span data-i18n-zh="待机" data-i18n-en="Idle">待机</span></button>
+        <button type="button" data-pet-pose="work" aria-pressed="true"><span data-i18n-zh="工作" data-i18n-en="Work">工作</span></button>
+        <button type="button" data-pet-pose="rest" aria-pressed="false"><span data-i18n-zh="休息" data-i18n-en="Rest">休息</span></button>
+        <button type="button" data-pet-pose="sleep" aria-pressed="false"><span data-i18n-zh="睡觉" data-i18n-en="Sleep">睡觉</span></button>
+        <button type="button" data-pet-pose="docked" aria-pressed="false"><span data-i18n-zh="靠边" data-i18n-en="Docked">靠边</span></button>
+      </fieldset>
+      <div class="appearance-options">
+        <label class="field-label"><span data-i18n-zh="主题" data-i18n-en="Theme">主题</span><select id="appearance-theme"></select></label>
+        <label class="field-label"><span data-i18n-zh="明暗模式" data-i18n-en="Light or dark">明暗模式</span><select id="appearance-mode">
+          <option value="system" data-i18n-zh="跟随系统" data-i18n-en="Follow system">跟随系统</option>
+          <option value="light" data-i18n-zh="浅色" data-i18n-en="Light">浅色</option>
+          <option value="dark" data-i18n-zh="深色" data-i18n-en="Dark">深色</option>
+        </select></label>
+      </div>
+      <details class="appearance-advanced" id="appearance-advanced">
+        <summary><span data-i18n-zh="单独调整配色和桌宠" data-i18n-en="Customize palette and pet">单独调整配色和桌宠</span></summary>
+        <div class="appearance-options">
+          <label class="field-label"><span data-i18n-zh="界面配色" data-i18n-en="Palette">界面配色</span><select id="appearance-palette"></select></label>
+          <label class="field-label"><span data-i18n-zh="桌宠" data-i18n-en="Desktop pet">桌宠</span><select id="appearance-pet"></select></label>
+        </div>
+      </details>
+      <p class="field-hint" id="appearance-credit" hidden></p>
+      <p class="form-error" id="appearance-error" role="alert" hidden></p>
+      <p class="field-hint" id="appearance-message" role="status" hidden></p>
+      <footer class="dialog-footer appearance-footer">
+        <input id="appearance-file" type="file" accept=".zip,application/zip" hidden>
+        <button class="secondary-button" type="button" id="appearance-import" data-i18n-zh="导入 ZIP" data-i18n-en="Import ZIP">导入 ZIP</button>
+        <a class="appearance-example" id="appearance-example" href="/api/appearance/example.zip" download data-i18n-zh="示例 ZIP" data-i18n-en="Example ZIP">示例 ZIP</a>
+        <button class="primary-button" type="button" id="appearance-apply" data-i18n-zh="应用外观" data-i18n-en="Apply">应用外观</button>
+      </footer>
+    </div>
+  </dialog>
 
   <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-title">
     <form id="settings-form">

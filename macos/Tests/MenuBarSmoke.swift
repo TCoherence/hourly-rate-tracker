@@ -112,7 +112,8 @@ import Foundation
         precondition(application.sendAction(toggle.action!, to: toggle.target, from: toggle))
         precondition(toggle.state == .on)
         try? await Task.sleep(for: .milliseconds(850))
-        precondition(!pet.isTucked && window.frame == anchor, "Tuck art must not resize the hit region in flight")
+        precondition(!pet.isTucked && window.frame == anchor,
+                     "Tuck art must not resize the hit region in flight: tucked=\(pet.isTucked), frame=\(window.frame), expected=\(anchor)")
         capture(window, "packing")
         movePointer(NSPoint(x: anchor.midX, y: anchor.midY))
         pet.handleHover(true)

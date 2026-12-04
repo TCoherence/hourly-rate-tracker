@@ -22,7 +22,8 @@ ROOT = Path(__file__).resolve().parents[2]
 class FloatingWindowEventsTest(unittest.TestCase):
     def test_real_window_mouse_events_pause_resume(self):
         from datetime import datetime, timedelta, timezone
-        from app import Application, LocalServer, handler_for
+        from backend.application import Application
+        from backend.http import LocalServer, handler_for
 
         with tempfile.TemporaryDirectory(prefix='hourly-floating-button-') as temp:
             root = Path(temp)
@@ -59,8 +60,8 @@ class FloatingWindowEventsTest(unittest.TestCase):
             app.store.save_manual_entries([{'date': date, 'kind': 'intervals',
                                             'intervals': [{'start': '01:00', 'end': '02:00'}],
                                             'note': 'synthetic'}])
-            app.sample()
-            app.sync()
+            app.collector.sample()
+            app.collector.sync()
             before = app.store.export_snapshot()
             server = LocalServer(('127.0.0.1', 0), handler_for(app))
             thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': .01}, daemon=True)

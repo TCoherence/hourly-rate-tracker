@@ -4,6 +4,18 @@ import Darwin
 /// Talks only to the existing authenticated loopback service. Tokens are never
 /// written to logs or passed in a process command line.
 final class ServiceBridge: NSObject, URLSessionTaskDelegate {
+    struct Appearance: Decodable {
+        struct Selection: Decodable { let mode: String? }
+        struct Palette: Decodable {
+            struct Colors: Decodable { let surface: String; let text: String; let accent: String }
+            let colors: [String: Colors]?
+        }
+        struct Pet: Decodable { let poses: [String: String]? }
+        let selection: Selection
+        let palette: Palette
+        let pet: Pet
+    }
+
     struct DisplayPreferences: Decodable {
         let numbersHidden: Bool
         let timeHidden: Bool
@@ -13,10 +25,11 @@ final class ServiceBridge: NSObject, URLSessionTaskDelegate {
         let numbersRevision: Int
         let timeRevision: Int
         let epoch: String
+        let appearance: Appearance?
 
         enum CodingKeys: String, CodingKey {
             case numbersHidden = "numbers_hidden", timeHidden = "time_hidden"
-            case language, languageInitialized = "language_initialized", revision, epoch
+            case language, languageInitialized = "language_initialized", revision, epoch, appearance
             case numbersRevision = "numbers_revision", timeRevision = "time_revision"
         }
     }
@@ -246,6 +259,12 @@ final class ServiceBridge: NSObject, URLSessionTaskDelegate {
         let access = try readAccess()
         let data = try await request("/api/display-preferences", access: access)
         return try JSONDecoder().decode(DisplayPreferences.self, from: data)
+    }
+
+    func appearanceAsset(_ path: String) async throws -> Data {
+        let pattern = #"^/api/appearance/assets/(cat|[a-f0-9]{64})/[A-Za-z0-9_-]{1,48}\.(png|gif)$"#
+        guard path.range(of: pattern, options: .regularExpression) != nil else { throw BridgeError.invalidResponse }
+        return try await request(path, access: readAccess())
     }
 
     func setDisplayPreferences(numbersHidden: Bool? = nil, timeHidden: Bool? = nil,

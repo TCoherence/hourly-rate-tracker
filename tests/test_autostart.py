@@ -11,8 +11,8 @@ from unittest.mock import patch
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from autostart import LABEL, AutostartError, LoginItem
-from app import _login_log_stream
+from backend.autostart import LABEL, AutostartError, LoginItem
+from backend.__main__ import _login_log_stream
 
 
 class FakeLaunchctl:
@@ -138,7 +138,7 @@ class LoginItemTests(unittest.TestCase):
 
     def test_replace_failure_restores_previous_system_disabled_state(self):
         self.runner.disabled = True
-        with patch('autostart.os.replace', side_effect=OSError('test')):
+        with patch('backend.autostart.os.replace', side_effect=OSError('test')):
             with self.assertRaises(OSError): self.item.set_enabled(True)
         self.assertTrue(self.runner.disabled)
         self.assertFalse(self.item.path.exists())
@@ -146,7 +146,7 @@ class LoginItemTests(unittest.TestCase):
     def test_replace_failure_reports_failed_system_rollback(self):
         self.runner.disabled = True
         self.runner.fail = 'disable'
-        with patch('autostart.os.replace', side_effect=OSError('test')):
+        with patch('backend.autostart.os.replace', side_effect=OSError('test')):
             with self.assertRaisesRegex(AutostartError, '系统状态恢复失败'):
                 self.item.set_enabled(True)
 

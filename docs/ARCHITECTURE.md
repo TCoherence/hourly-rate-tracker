@@ -4,10 +4,25 @@ This describes the current application and a possible direction, not a promise o
 
 ## Today / 当前
 
-- **Calculation / 计算**: `core.py` and `holidays.py` compute summaries, calendars, leave credit, and manual corrections without platform APIs or network access. The Python implementation remains the source of truth. / 这两个模块负责工时、假日和薪资计算，不调用平台或网络接口；当前以 Python 实现为准。
-- **Local data / 本机数据**: `store.py` owns SQLite records and settings. Export and restore use existing versioned formats; adapter scripts and credentials are excluded, though settings can contain a local script path. / 数据和设置存于 SQLite；备份不包含适配器脚本和授权凭据，但设置可能包含本机脚本路径。
-- **Collection / 采集**: `vpn.py`, `power.py`, and `screen_monitor.py` contain platform-specific signal providers. An unavailable signal is `unknown`, not inferred work or rest. / 这些模块提供平台信号；无法读取时标为未知，不猜测是否工作。
-- **Application and transport / 应用与传输**: `app.py` coordinates collection, persistence, business operations, authentication, and the loopback HTTP API. `static/` consumes that API in a browser. `launcher.py` and directory locks prevent duplicate collectors. / 目前 `app.py` 同时承担协调、认证和本机接口；页面通过接口访问，启动器与目录锁防止重复采集。
+```text
+hourly-rate-tracker/
+├── app.py, launcher.py, data_directory.py  # CLI / login entry points
+├── backend/
+│   ├── __main__.py, launcher.py            # service and launch lifecycle
+│   ├── application.py, http.py            # application operations and local HTTP
+│   ├── appearance.py, browser_auth.py     # theme packs and browser grants
+│   ├── tracking/                          # collection, VPN and power/display events
+│   ├── domain/                            # hours, pay and calendars
+│   └── storage/                           # SQLite, backups and directory locks
+├── static/                                # web dashboard and theme assets
+├── macos/                                 # Mac UI and bundle build
+├── scripts/                               # browser bundle and offline preview
+└── tests/                                 # synthetic fixtures and regression tests
+```
+
+- `backend/http.py` validates local requests and calls `Application`, whose operations coordinate the dashboard, manual corrections and restores. / `http.py` 校验本机请求，`Application` 协调仪表盘、手动修正和备份恢复。
+- `backend/tracking/collector.py` owns the sampling loop and live tracking state. `backend/domain/` implements calculations using the recorded data and work settings. / `collector.py` 管理采样和实时状态，`domain/` 根据记录和工作设置计算工时与时薪。
+- `backend/storage/` owns SQLite, history and backup formats, and per-directory process locking. The root entry points still resolve assets and data the same way when launched from Finder, a login item or a Mac app bundle. / `storage/` 管理 SQLite、历史记录、备份格式和数据目录锁。Finder、登录项和 Mac 应用包继续通过根目录的兼容入口启动。
 
 The running service is the sole owner of collection and writes. A desktop shell or floating window should reuse its API and lock rather than open another collector or independently edit the database. Local authentication, CSRF protection, privacy controls, and the existing data directory remain necessary when embedding the dashboard. / 运行中的服务统一负责采集和写入；桌面外壳或浮窗应复用接口和锁，并保留本机认证、CSRF 与隐私保护。
 

@@ -17,9 +17,10 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from app import Application, LocalServer, handler_for
-from store import Store, validate_settings
-import vpn
+from backend.application import Application
+from backend.http import LocalServer, handler_for
+from backend.storage.store import Store, validate_settings
+from backend.tracking import vpn
 
 
 SERVICE_ID = "11111111-2222-3333-4444-555555555555"
@@ -281,7 +282,7 @@ class VerifiedSystemTests(unittest.TestCase):
         self.directory.cleanup()
 
     def verify(self, expected, service_id=SERVICE_ID):
-        return self.app.verify_vpn({"service_id": service_id, "expected_state": expected})
+        return self.app.collector.verify_vpn({"service_id": service_id, "expected_state": expected})
 
     def verify_both(self):
         self.current_state = "connected"
@@ -291,7 +292,7 @@ class VerifiedSystemTests(unittest.TestCase):
 
     def test_unverified_or_only_one_state_cannot_enable_tracking(self):
         with self.assertRaises(ValueError):
-            self.app.settings(self.configuration)
+            self.app.collector.settings(self.configuration)
         self.assertFalse(self.app.store.settings()["tracking_enabled"])
         self.assertEqual(self.calls, [])
 
@@ -302,7 +303,7 @@ class VerifiedSystemTests(unittest.TestCase):
         # Repeating the same state does not count as the required second state.
         self.assertEqual(self.verify("connected")["verified_states"], ["connected"])
         with self.assertRaises(ValueError):
-            self.app.settings(self.configuration)
+            self.app.collector.settings(self.configuration)
         self.assertFalse(self.app.store.settings()["tracking_enabled"])
         self.assertEqual(self.app.store.sync_status()["pending_count"], 0)
 
@@ -310,18 +311,18 @@ class VerifiedSystemTests(unittest.TestCase):
         verified = self.verify_both()
         self.assertTrue(verified["verified"])
         self.assertEqual(set(verified["verified_states"]), {"connected", "disconnected"})
-        settings = self.app.settings(self.configuration)
+        settings = self.app.collector.settings(self.configuration)
         self.assertTrue(settings["tracking_enabled"])
         self.assertEqual(settings["provider"], "verified_system")
         self.assertEqual(settings["service_id"], SERVICE_ID)
-        self.assertIsNone(self.app.thread)
+        self.assertIsNone(self.app.collector.thread)
 
     def test_different_uuid_cannot_reuse_verification(self):
         self.verify_both()
         other_id = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
         self.assertFalse(self.app.store.verification(other_id)["verified"])
         with self.assertRaises(ValueError):
-            self.app.settings({**self.configuration, "service_id": other_id})
+            self.app.collector.settings({**self.configuration, "service_id": other_id})
         self.assertFalse(self.app.store.settings()["tracking_enabled"])
         self.assertTrue(self.app.store.verification(SERVICE_ID)["verified"])
 
@@ -341,7 +342,7 @@ class VerifiedSystemTests(unittest.TestCase):
 
     def test_failed_reverification_revokes_trust_and_pauses_active_tracking(self):
         self.verify_both()
-        self.app.settings(self.configuration)
+        self.app.collector.settings(self.configuration)
         self.current_state = "connected"
         result = self.verify("disconnected")
         self.assertFalse(result["verified"])
@@ -349,19 +350,19 @@ class VerifiedSystemTests(unittest.TestCase):
         self.assertTrue(result["tracking_paused"])
         self.assertFalse(self.app.store.settings()["tracking_enabled"])
         self.assertEqual(self.app.store.published_samples()[-1]["state"], "unknown")
-        self.assertEqual(self.app.state, "disabled")
+        self.assertEqual(self.app.collector.state, "disabled")
         with self.assertRaises(ValueError):
-            self.app.settings(self.configuration)
+            self.app.collector.settings(self.configuration)
         self.verify("connected")
         with self.assertRaises(ValueError):
-            self.app.settings(self.configuration)
+            self.app.collector.settings(self.configuration)
         self.current_state = "disconnected"
         self.verify("disconnected")
-        self.assertTrue(self.app.settings(self.configuration)["tracking_enabled"])
+        self.assertTrue(self.app.collector.settings(self.configuration)["tracking_enabled"])
 
     def test_failed_reverification_stays_revoked_after_restart(self):
         self.verify_both()
-        self.app.settings(self.configuration)
+        self.app.collector.settings(self.configuration)
         self.current_state = "unknown"
         self.verify("connected")
         self.app.close()
@@ -369,11 +370,11 @@ class VerifiedSystemTests(unittest.TestCase):
         self.assertFalse(self.app.store.verification(SERVICE_ID)["verified"])
         self.assertFalse(self.app.store.settings()["tracking_enabled"])
         with self.assertRaises(ValueError):
-            self.app.settings(self.configuration)
+            self.app.collector.settings(self.configuration)
 
     def test_other_service_failure_does_not_pause_verified_active_service(self):
         self.verify_both()
-        self.app.settings(self.configuration)
+        self.app.collector.settings(self.configuration)
         self.current_state = "unknown"
         result = self.verify("connected", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
         self.assertFalse(result["tracking_paused"])
@@ -382,18 +383,18 @@ class VerifiedSystemTests(unittest.TestCase):
 
     def test_disconnected_samples_do_not_count_as_work(self):
         self.verify_both()
-        with patch("app.time.time", return_value=FIXED_NOW - 30):
-            self.app.settings(self.configuration)
-        with patch("app.time.time", return_value=FIXED_NOW):
-            self.app.sample()
-            self.app.sync()
+        with patch("time.time", return_value=FIXED_NOW - 30):
+            self.app.collector.settings(self.configuration)
+        with patch("time.time", return_value=FIXED_NOW):
+            self.app.collector.sample()
+            self.app.collector.sync()
             result = self.app.dashboard("today")
         self.assertEqual(result["summary"]["work_hours"], 0)
         self.assertGreater(result["summary"]["observed_hours"], 0)
 
     def test_detector_failure_also_revokes_previous_verification(self):
         self.verify_both()
-        self.app.detector = lambda _: (_ for _ in ()).throw(RuntimeError("private diagnostic"))
+        self.app.collector.detector = lambda _: (_ for _ in ()).throw(RuntimeError("private diagnostic"))
         result = self.verify("connected")
         self.assertFalse(result["verified"])
         self.assertEqual(result["state"], "unknown")
@@ -404,7 +405,7 @@ class VerifiedSystemTests(unittest.TestCase):
         self.app.close()
         self.app = Application(self.directory.name, detector=fake_detector)
         self.assertTrue(self.app.store.verification(SERVICE_ID)["verified"])
-        self.assertTrue(self.app.settings(self.configuration)["tracking_enabled"])
+        self.assertTrue(self.app.collector.settings(self.configuration)["tracking_enabled"])
 
 
 class ScriptStatusApplicationTests(unittest.TestCase):
@@ -415,15 +416,15 @@ class ScriptStatusApplicationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.object(vpn.sys, "platform", "darwin"):
             application = Application(directory, detector=detector)
             try:
-                with patch("app.time.time", return_value=FIXED_NOW - 75):
-                    application.settings({"provider": "script", "status_script_path": "/tmp/example-status", "tracking_enabled": True})
+                with patch("time.time", return_value=FIXED_NOW - 75):
+                    application.collector.settings({"provider": "script", "status_script_path": "/tmp/example-status", "tracking_enabled": True})
                 for offset, state in ((60, "disconnected"), (45, "disconnected"),
                                       (30, "connected"), (15, "connected")):
                     current["status"] = state
-                    with patch("app.time.time", return_value=FIXED_NOW - offset):
-                        application.sample()
-                application.sync()
-                with patch("app.time.time", return_value=FIXED_NOW):
+                    with patch("time.time", return_value=FIXED_NOW - offset):
+                        application.collector.sample()
+                application.collector.sync()
+                with patch("time.time", return_value=FIXED_NOW):
                     result = application.dashboard("today")
                 self.assertEqual(result["collector"]["state"], "connected")
                 self.assertAlmostEqual(result["summary"]["work_hours"] * 3600, 30)
@@ -440,13 +441,13 @@ class ScriptStatusApplicationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, patch.object(vpn.sys, "platform", "darwin"):
             application = Application(directory, detector=detector)
             try:
-                with patch("app.time.time", return_value=FIXED_NOW - 60):
-                    application.settings({"provider": "script", "status_script_path": "/tmp/example-status", "tracking_enabled": True})
-                self.assertEqual(application.state, "connected")
+                with patch("time.time", return_value=FIXED_NOW - 60):
+                    application.collector.settings({"provider": "script", "status_script_path": "/tmp/example-status", "tracking_enabled": True})
+                self.assertEqual(application.collector.state, "connected")
                 current["status"] = "reconnecting"
-                with patch("app.time.time", return_value=FIXED_NOW - 45):
-                    application.sample()
-                    application.sync()
+                with patch("time.time", return_value=FIXED_NOW - 45):
+                    application.collector.sample()
+                    application.collector.sync()
                     dashboard = application.dashboard("today")
                 self.assertEqual(dashboard["collector"]["state"], "unknown")
                 self.assertNotIn("reconnecting", dashboard["collector"]["message"])
@@ -454,10 +455,10 @@ class ScriptStatusApplicationTests(unittest.TestCase):
                 self.assertNotIn("PRIVATE_SPEED", json.dumps(dashboard))
                 current["status"] = "connected"
                 for stamp in (FIXED_NOW - 30, FIXED_NOW - 15):
-                    with patch("app.time.time", return_value=stamp):
-                        application.sample()
-                application.sync()
-                with patch("app.time.time", return_value=FIXED_NOW):
+                    with patch("time.time", return_value=stamp):
+                        application.collector.sample()
+                application.collector.sync()
+                with patch("time.time", return_value=FIXED_NOW):
                     dashboard = application.dashboard("today")
                 self.assertAlmostEqual(dashboard["summary"]["work_hours"] * 3600, 30)
                 self.assertEqual([row["state"] for row in application.store.published_samples()],
@@ -474,7 +475,7 @@ class ScriptStatusApplicationTests(unittest.TestCase):
                 application.store.verify_state(SERVICE_ID, "connected")
                 application.store.verify_state(SERVICE_ID, "disconnected")
                 application.store.invalidate_verification(SERVICE_ID)
-                configured = application.settings({"provider": "script", "status_script_path": "/tmp/example-status", "service_id": SERVICE_ID,
+                configured = application.collector.settings({"provider": "script", "status_script_path": "/tmp/example-status", "service_id": SERVICE_ID,
                                                    "tracking_enabled": True})
                 self.assertTrue(configured["tracking_enabled"])
                 application.store.invalidate_verification(SERVICE_ID)
@@ -548,7 +549,7 @@ class HTTPTests(unittest.TestCase):
         before_settings = self.app.store.settings()
         before_sync = self.app.store.sync_status()
         before_file = self.app.store.db_path.read_bytes()
-        with patch.object(self.app, "detector", return_value=("unknown", '状态未知')) as detector:
+        with patch.object(self.app.collector, "detector", return_value=("unknown", '状态未知')) as detector:
             self.assertEqual(self.request("GET", "/api/script-status", authenticated=False)[0], 401)
             detector.assert_not_called()
             code, payload, _ = self.request("GET", "/api/script-status")
@@ -559,11 +560,11 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(self.app.store.settings(), before_settings)
         self.assertEqual(self.app.store.sync_status(), before_sync)
         self.assertEqual(self.app.store.db_path.read_bytes(), before_file)
-        self.assertIsNone(self.app.last_checked)
-        self.assertEqual(self.app.state, "disabled")
+        self.assertIsNone(self.app.collector.last_checked)
+        self.assertEqual(self.app.collector.state, "disabled")
 
     def test_cli_status_check_unexpected_failure_returns_unknown_without_details(self):
-        with patch.object(self.app, "detector", side_effect=RuntimeError("PRIVATE_DIAGNOSTIC")):
+        with patch.object(self.app.collector, "detector", side_effect=RuntimeError("PRIVATE_DIAGNOSTIC")):
             code, payload, _ = self.request("GET", "/api/script-status")
         self.assertEqual(code, 200)
         self.assertEqual(payload["state"], "unknown")
@@ -614,7 +615,7 @@ class HTTPTests(unittest.TestCase):
         self.app.store.sync()
         original = self.app.store.published_samples()
         history = [{"effective_from": "2026-11-10", "annual_salary": 417600}]
-        with patch("app.time.time", return_value=now):
+        with patch("time.time", return_value=now):
             code, _, _ = self.request("POST", "/api/settings", {
                 "annual_salary": 208800, "timezone": "UTC", "salary_history": history})
             self.assertEqual(code, 200)
@@ -643,10 +644,10 @@ class HTTPTests(unittest.TestCase):
     def test_raw_vpn_output_never_appears_in_dashboard_or_database(self):
         secret = "COMPANY_HOSTNAME_AND_PRIVATE_DIAGNOSTICS"
         self.app.store.save_settings({"provider": "system", "service_id": SERVICE_ID, "tracking_enabled": True})
-        self.app.detector = lambda settings: vpn.detect(settings, lambda _: "Connected\n" + secret)
+        self.app.collector.detector = lambda settings: vpn.detect(settings, lambda _: "Connected\n" + secret)
         with patch.object(vpn.sys, "platform", "darwin"):
-            self.app.sample()
-        self.app.sync()
+            self.app.collector.sample()
+        self.app.collector.sync()
         code, data, _ = self.request("GET", "/api/dashboard")
         self.assertEqual(code, 200)
         self.assertNotIn(secret, json.dumps(data))
@@ -662,7 +663,7 @@ class HTTPTests(unittest.TestCase):
         self.app.store.sync(FIXED_NOW)
         before_status = self.app.store.sync_status()
         before_rows = self.app.store.published_samples()
-        with patch("app.time.time", return_value=FIXED_NOW):
+        with patch("time.time", return_value=FIXED_NOW):
             code, data, _ = self.request("GET", "/api/dashboard?demo=1&period=month")
         self.assertEqual(code, 200)
         self.assertEqual(data["mode"], "demo")
@@ -677,7 +678,7 @@ class HTTPTests(unittest.TestCase):
     def test_demo_summary_does_not_reveal_personal_holidays(self):
         today = datetime.fromtimestamp(FIXED_NOW, timezone.utc).date().isoformat()
         self.app.store.save_settings({"timezone": "UTC"})
-        with patch("app.time.time", return_value=FIXED_NOW):
+        with patch("time.time", return_value=FIXED_NOW):
             baseline = self.app.dashboard("today", demo=True)["summary"]
             self.app.store.save_settings({"holiday_calendar": "us_federal", "holiday_overrides": [
                 {"date": today, "kind": "paid_holiday"}]})
@@ -687,11 +688,11 @@ class HTTPTests(unittest.TestCase):
 
     def test_stale_collector_is_unknown_without_extrapolated_hours(self):
         self.app.store.save_settings({"provider": "cisco", "tracking_enabled": True})
-        self.app.state = "connected"
-        self.app.last_checked = FIXED_NOW - 46
+        self.app.collector.state = "connected"
+        self.app.collector.last_checked = FIXED_NOW - 46
         self.app.store.record(FIXED_NOW - 46, "connected")
-        self.app.sync()
-        with patch("app.time.time", return_value=FIXED_NOW):
+        self.app.collector.sync()
+        with patch("time.time", return_value=FIXED_NOW):
             data = self.app.dashboard("today")
         self.assertEqual(data["collector"]["state"], "unknown")
         self.assertEqual(data["summary"]["work_hours"], 0)
@@ -703,7 +704,7 @@ class HTTPTests(unittest.TestCase):
             calls.append(settings)
             return "connected", "test state"
 
-        self.app.detector = detector
+        self.app.collector.detector = detector
         body = {"service_id": SERVICE_ID, "expected_state": "connected"}
         cases = [
             {"authenticated": False},

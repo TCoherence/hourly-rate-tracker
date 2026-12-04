@@ -9,8 +9,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 
-from app import Application, COLLECTOR_LOG, _parse_log_timestamp
-import vpn
+from backend.application import Application
+from backend.tracking.collector import COLLECTOR_LOG, _parse_log_timestamp
+from backend.tracking import vpn
 
 
 class CollectorLoggingTests(unittest.TestCase):
@@ -47,7 +48,7 @@ class CollectorLoggingTests(unittest.TestCase):
             for state in ("connected", "connected", "disconnected", "disconnected",
                           "reconnecting", "reconnecting", "connected", "connected"):
                 self.payload = state
-                self.app.sample()
+                self.app.collector.sample()
         events = [json.loads(record.getMessage()) for record in captured.records]
         self.assertEqual(len(events), 4)
         self.assertEqual([event["state"] for event in events],
@@ -62,7 +63,7 @@ class CollectorLoggingTests(unittest.TestCase):
         self.payload = original_status + "\nPRIVATE_DIAGNOSTIC"
         self.app.store.save_settings({"annual_salary": 123456})
         with self.assertLogs(COLLECTOR_LOG, level="INFO") as captured:
-            self.app.sample()
+            self.app.collector.sample()
         text = captured.records[0].getMessage()
         event = json.loads(text)
         self.assertEqual(set(event), {"event", "provider", "state", "message"})
@@ -73,17 +74,17 @@ class CollectorLoggingTests(unittest.TestCase):
             self.assertNotIn(private, text)
 
     def test_sampling_failures_log_unknown_once_and_then_recovery(self):
-        self.app.sample()
+        self.app.collector.sample()
         for target in ("settings", "record", "detector"):
             with self.subTest(target=target):
-                owner = self.app if target == "detector" else self.app.store
+                owner = self.app.collector if target == "detector" else self.app.store
                 with self.assertLogs(COLLECTOR_LOG, level="INFO") as captured:
                     with patch.object(owner, target, side_effect=OSError("PRIVATE_FAILURE")) as failing:
-                        self.app.safe_sample()
-                        self.app.safe_sample()
+                        self.app.collector.safe_sample()
+                        self.app.collector.safe_sample()
                         # A failed settings read must not be retried by the logging path.
                         self.assertEqual(failing.call_count, 2)
-                    self.app.safe_sample()
+                    self.app.collector.safe_sample()
                 events = [json.loads(record.getMessage()) for record in captured.records]
                 self.assertEqual([event["state"] for event in events], ["unknown", "connected"])
                 self.assertNotIn("PRIVATE_FAILURE", "\n".join(captured.output))
@@ -91,11 +92,11 @@ class CollectorLoggingTests(unittest.TestCase):
     def test_read_only_status_check_does_not_log_or_consume_initial_event(self):
         before = self.app.store.sync_status()
         with patch.object(COLLECTOR_LOG, "info") as log:
-            self.assertEqual(self.app.check_script()["state"], "connected")
+            self.assertEqual(self.app.collector.check_script()["state"], "connected")
             log.assert_not_called()
-            self.assertIsNone(self.app.last_checked)
+            self.assertIsNone(self.app.collector.last_checked)
             self.assertEqual(self.app.store.sync_status(), before)
-            self.app.sample()
+            self.app.collector.sample()
             log.assert_called_once()
 
 

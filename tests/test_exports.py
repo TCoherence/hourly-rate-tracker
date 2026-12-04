@@ -13,8 +13,9 @@ import unittest
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
-from app import Application, LocalServer, handler_for
-from exporting import csv_daily
+from backend.application import Application
+from backend.http import LocalServer, handler_for
+from backend.storage.exporting import csv_daily
 
 ZONE = ZoneInfo("America/Los_Angeles")
 NOW = datetime(2037, 11, 14, 12, tzinfo=ZONE).timestamp()
@@ -38,7 +39,7 @@ class ExportTests(unittest.TestCase):
         self.server = LocalServer(("127.0.0.1", 0), handler_for(self.app))
         self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
         self.thread.start()
-        self.clock = patch("app.time.time", return_value=NOW)
+        self.clock = patch("time.time", return_value=NOW)
         self.clock.start()
 
     def tearDown(self):
@@ -156,7 +157,7 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(restored["manual_entries"], backup["manual_entries"])
         self.assertEqual(restored["manual_override_backups"], backup["manual_override_backups"])
         self.assertFalse(restored["settings"]["tracking_enabled"])
-        self.assertEqual(self.app.state, "disabled")
+        self.assertEqual(self.app.collector.state, "disabled")
         self.app.store.delete_manual_entry("2037-11-13")
         self.assertEqual(self.app.store.manual_entries()[0]["kind"], "intervals")
 
@@ -242,7 +243,7 @@ class ExportTests(unittest.TestCase):
     def test_oversize_backup_does_not_export_or_restore_without_rollback(self):
         backup = json.loads(self.get("/api/export?format=json")[2])
         before = self.app.store.export_snapshot()
-        with patch("exporting.MAX_BACKUP_BYTES", 10):
+        with patch("backend.storage.exporting.MAX_BACKUP_BYTES", 10):
             status, _, body = self.get("/api/export?format=json")
             self.assertEqual(status, 413)
             self.assertIn("备份上限", json.loads(body)["error"])

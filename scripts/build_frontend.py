@@ -8,7 +8,7 @@ import argparse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCES = ("i18n.js", "dashboard-translations.js", "draft-undo.js", "history-calendar-core.js")
+SOURCES = ("i18n.js", "dashboard-translations.js", "draft-undo.js", "history-calendar-core.js", "appearance.js")
 TARGET = ROOT / "static" / "history-calendar.js"
 
 

@@ -60,14 +60,17 @@ import SwiftUI
             // The opaque #b6a194 coat is independent of the card material.
             func paintedBody() throws -> NSRect {
                 guard let view = panel.contentView,
-                      let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { throw Failure.invalidState }
+                      let rendered = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { throw Failure.invalidState }
                 view.layoutSubtreeIfNeeded()
                 view.displayIfNeeded()
-                view.cacheDisplay(in: view.bounds, to: bitmap)
+                view.cacheDisplay(in: view.bounds, to: rendered)
+                // Convert the bitmap from the screen profile to the SVG's sRGB.
+                guard let bitmap = rendered.converting(to: .sRGB, renderingIntent: .relativeColorimetric)
+                else { throw Failure.invalidState }
                 var minX = bitmap.pixelsWide, minY = bitmap.pixelsHigh, maxX = -1, maxY = -1
                 for y in 0..<bitmap.pixelsHigh {
                     for x in 0..<bitmap.pixelsWide {
-                        guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                        guard let color = bitmap.colorAt(x: x, y: y) else { continue }
                         if abs(color.redComponent - 182.0/255) < 0.012 &&
                            abs(color.greenComponent - 161.0/255) < 0.012 &&
                            abs(color.blueComponent - 148.0/255) < 0.012 && color.alphaComponent > 0.98 {
@@ -111,8 +114,9 @@ import SwiftUI
                   !model.detailsOpen, panel.frame.size == NSSize(width: 128, height: 84)
             else { throw Failure.invalidState }
             // Desktop details stay open until an explicit close.
-            step = "expand and pause at the center"
+            step = "measure compact artwork"
             let closedBody = try paintedBody()
+            step = "expand at the center"
             try click(NSPoint(x: 64, y: 50))
             try await Task.sleep(nanoseconds: 300_000_000)
             pointer = NSPoint(x: -10_000, y: -10_000)
@@ -120,6 +124,7 @@ import SwiftUI
             try await Task.sleep(for: .milliseconds(180))
             guard model.detailsOpen, panel.frame.size == NSSize(width: 228, height: 152)
             else { throw Failure.invalidState }
+            step = "measure expanded artwork"
             let openBody = try paintedBody()
             guard abs(openBody.minX - closedBody.minX) <= 1,
                   abs(openBody.minY - closedBody.minY) <= 1,
@@ -130,9 +135,11 @@ import SwiftUI
             }
             // The larger header keeps the action row higher than the previous
             // compact layout; click the actual centre of the Pause button.
+            step = "pause through the expanded widget"
             try click(NSPoint(x: 32, y: 23))
             try await waitFor(.paused, model: model)
             guard try await bridge.dashboard().collector.manualPaused else { throw Failure.invalidState }
+            step = "resume through the expanded widget"
             try click(NSPoint(x: 32, y: 23))
             try await waitFor(.recording, model: model)
             guard try await !bridge.dashboard().collector.manualPaused else { throw Failure.invalidState }

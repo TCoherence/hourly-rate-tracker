@@ -12,11 +12,11 @@ import threading
 import time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from core import validate_salary_amount, validate_salary_history, validate_theoretical_daily_hours
-from vpn import UUID, LOCAL_STATUS_SCRIPT, validate_status_script
-from timezone_detect import detect_system_timezone
-from legacy_compat import migrate_settings
-from holidays import validate_holiday_calendar, validate_holiday_overrides
+from backend.domain.core import validate_salary_amount, validate_salary_history, validate_theoretical_daily_hours
+from backend.tracking.vpn import UUID, LOCAL_STATUS_SCRIPT, validate_status_script
+from backend.storage.timezone_detect import detect_system_timezone
+from backend.storage.legacy_compat import migrate_settings
+from backend.domain.holidays import validate_holiday_calendar, validate_holiday_overrides
 
 DEFAULTS = {"annual_salary": None, "salary_history": [], "currency": "USD", "timezone": "America/Los_Angeles",
             "theoretical_daily_hours": 8,
