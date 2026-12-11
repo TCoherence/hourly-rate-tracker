@@ -80,10 +80,15 @@ class ManualAPITests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(len(result['days']), 30)
 
+    def versioned(self, entries):
+        snapshot = self.request("/api/manual-entries")[1]
+        return [{**entry, "edit_revision": snapshot["edit_revisions"].get(entry["date"], snapshot["empty_edit_revision"])}
+                for entry in entries]
+
     def test_example_backfill_is_64_hours_without_overlapping_vpn_double_count(self):
         before = self.request("/api/dashboard?period=month")[1]
         self.assertEqual(before["summary"]["work_hours"], 0.5)
-        status, saved = self.request("/api/manual-entries", {"entries": backfill()})
+        status, saved = self.request("/api/manual-entries", {"entries": self.versioned(backfill())})
         self.assertEqual(status, 200)
         self.assertEqual(saved["today"], "2037-11-12")
         self.assertEqual(saved["timezone"], str(ZONE))
@@ -98,12 +103,13 @@ class ManualAPITests(unittest.TestCase):
 
     def test_save_is_idempotent_and_replace_and_delete_recalculate_in_same_minute(self):
         for _ in range(2):
-            self.assertEqual(self.request("/api/manual-entries", {"entries": backfill()})[0], 200)
+            self.assertEqual(self.request("/api/manual-entries", {"entries": self.versioned(backfill())})[0], 200)
         self.assertEqual(len(self.request("/api/manual-entries")[1]["entries"]), 6)
         entry = {"date": "2037-11-11", "kind": "daily_total", "hours": 10}
-        self.assertEqual(self.request("/api/manual-entries", {"entries": [entry]})[0], 200)
+        self.assertEqual(self.request("/api/manual-entries", {"entries": self.versioned([entry])})[0], 200)
         self.assertEqual(self.request("/api/dashboard?period=month")[1]["summary"]["work_hours"], 63)
-        self.assertEqual(self.request("/api/manual-entries/delete", {"date": "2037-11-12"})[0], 200)
+        deletion = self.versioned([{"date": "2037-11-12"}])[0]
+        self.assertEqual(self.request("/api/manual-entries/delete", deletion)[0], 200)
         result = self.request("/api/dashboard?period=today")[1]["summary"]
         self.assertEqual(result["work_hours"], 0.5)
         self.assertEqual(result["manual_days"], 0)
@@ -111,13 +117,13 @@ class ManualAPITests(unittest.TestCase):
 
     def test_future_portion_of_today_is_not_counted_early(self):
         with patch("time.time", return_value=datetime(2037, 11, 12, 19, 30, tzinfo=ZONE).timestamp()):
-            self.assertEqual(self.request("/api/manual-entries", {"entries": backfill()})[0], 200)
+            self.assertEqual(self.request("/api/manual-entries", {"entries": self.versioned(backfill())})[0], 200)
             result = self.request("/api/dashboard?period=today")[1]["summary"]
         self.assertEqual(result["work_hours"], 8.5)
 
     def test_demo_does_not_include_real_manual_records(self):
         before = self.request("/api/dashboard?period=month&demo=1")[1]["summary"]
-        self.request("/api/manual-entries", {"entries": backfill()})
+        self.assertEqual(self.request("/api/manual-entries", {"entries": self.versioned(backfill())})[0], 200)
         after = self.request("/api/dashboard?period=month&demo=1")[1]["summary"]
         self.assertEqual(before, after)
         self.assertEqual(after["manual_days"], 0)
@@ -132,7 +138,7 @@ class ManualAPITests(unittest.TestCase):
         self.assertEqual(self.app.store.manual_entries(), [])
 
     def test_invalid_batch_is_rejected_without_partial_write(self):
-        entries = backfill()
+        entries = self.versioned(backfill())
         entries[-1]["intervals"] = [{"start": "21:00", "end": "19:00"}]
         self.assertEqual(self.request("/api/manual-entries", {"entries": entries})[0], 400)
         self.assertEqual(self.app.store.manual_entries(), [])
@@ -140,6 +146,82 @@ class ManualAPITests(unittest.TestCase):
                            ("/api/manual-entries/delete", {"date": "bad"})):
             self.assertEqual(self.request(path, body)[0], 400)
         self.assertEqual(self.app.store.published_samples(), self.original)
+
+    def test_stale_edit_or_undo_never_replaces_another_window_or_its_backup(self):
+        route = "/api/manual-entries"
+        day = "2037-11-05"
+        first = self.versioned(backfill())
+        status, snapshot = self.request(route, {"entries": first})
+        self.assertEqual(status, 200)
+        self.assertNotIn("edit_revision", snapshot["entries"][0])
+        old = snapshot["edit_revisions"][day]
+        self.assertEqual(self.request("/api/history-day?date=" + day)[1]["edit_revision"], old)
+        override = {"date": day, "kind": "intervals_override", "edit_revision": old,
+                    "intervals": [{"start": "10:00", "end": "11:00"}]}
+        status, result = self.request(route, {"entries": [override]})
+        self.assertEqual(status, 200)
+        updated = result["edit_revisions"][day]
+        self.assertNotEqual(updated, old)
+        saved = self.app.store.export_snapshot()
+        for revision in [None, 1, "bad", first[0]["edit_revision"], old]:
+            for item in [first[0], override, {**override, "kind": "intervals"}]:
+                with self.subTest(revision=revision, kind=item["kind"]):
+                    self.assertEqual(self.request(route, {"entries": [{**item, "edit_revision": revision}]})[0], 400)
+            self.assertEqual(self.request(route + "/delete", {"date": day, "edit_revision": revision})[0], 400)
+        self.assertEqual(self.request(route, {"entries": [backfill()[0]]})[0], 400)
+        self.assertEqual(self.request(route + "/delete", {"date": day})[0], 400)
+        batch = self.versioned([{**override, "date": first[1]["date"]}]) + [override]
+        self.assertEqual(self.request(route, {"entries": batch})[0], 400)
+        self.assertEqual(self.app.store.export_snapshot(), saved)
+        status, restored = self.request(route + "/delete", {"date": day, "edit_revision": updated})
+        self.assertEqual(status, 200)
+        self.assertEqual(restored["entries"], snapshot["entries"])
+        self.assertEqual(self.app.store.published_samples(), self.original)
+
+    def test_independent_unknown_confirmations_and_ordinary_edits_invalidate_each_other(self):
+        day = "2037-11-11"
+        route = "/api/manual-entries"
+        detail = self.request("/api/history-day?date=" + day)[1]
+        correction = {"date": day, "start": "10:00", "end": "11:00", "state": "work",
+                      "revision": detail["unknown_revision"]}
+        item = {"date": day, "kind": "intervals", "intervals": [{"start": "13:00", "end": "14:00"}],
+                "edit_revision": detail["edit_revision"]}
+        status, updated = self.request("/api/unknown-corrections", correction)
+        self.assertEqual(status, 200)
+        self.assertEqual(self.request(route, {"entries": [item]})[0], 400)
+        item["edit_revision"] = updated["edit_revision"]
+        self.assertEqual(self.request(route, {"entries": [item]})[0], 200)
+        undo = {"date": day, "revision": updated["unknown_revision"], "id": updated["unknown_corrections"][0]["id"]}
+        self.assertEqual(self.request("/api/unknown-corrections/delete", undo)[0], 400)
+        self.assertEqual(self.app.store.manual_entries()[0]["unknown_corrections"], updated["unknown_corrections"])
+
+    def test_timezone_change_invalidates_an_open_draft_even_when_no_manual_entry_exists(self):
+        stale = self.versioned(backfill())
+        self.app.store.save_settings({"timezone": "UTC"})
+        status, body = self.request("/api/manual-entries", {"entries": stale})
+        self.assertEqual(status, 400)
+        self.assertIn("变化", body["error"])
+        self.assertEqual(self.app.store.manual_entries(), [])
+
+    def test_clock_changes_reject_missing_or_repeated_endpoints_but_use_elapsed_time_across_them(self):
+        for day, ambiguous, hours, offsets in (("2037-03-08", "02:30", 23, [-480, -420]),
+                                                ("2037-11-01", "01:30", 25, [-420, -480])):
+            detail = self.request("/api/history-day?date=" + day)[1]
+            self.assertEqual([part["offset"] for part in detail["manual_clock_ranges"]], offsets)
+            before = self.app.store.export_snapshot()
+            for kind in ("intervals", "intervals_override"):
+                for start, end in (("00:00", ambiguous), (ambiguous, "06:00")):
+                    with self.subTest(day=day, kind=kind, start=start, end=end):
+                        item = {"date": day, "kind": kind, "edit_revision": detail["edit_revision"],
+                                "intervals": [{"start": start, "end": end}]}
+                        status, result = self.request("/api/manual-entries", {"entries": [item]})
+                        self.assertEqual(status, 400)
+                        self.assertIn("重复或不存在", result["error"])
+                        self.assertEqual(self.app.store.export_snapshot(), before)
+            item["intervals"] = [{"start": "00:00", "end": "24:00"}]
+            self.assertEqual(self.request("/api/manual-entries", {"entries": [item]})[0], 200)
+            month = self.request("/api/history-month?month=" + day[:7])[1]["days"]
+            self.assertEqual(next(entry["work_hours"] for entry in month if entry["date"] == day), hours)
 
     def test_present_tail_end_to_end_preserves_unknown_and_stays_closed(self):
         status, snapshot = self.request('/api/history-day?date=2037-11-12')

@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "name": "Aurora Penguin",
+  "name_zh": "极光企鹅",
+  "author": "Donkey Hours",
+  "license": "MIT",
+  "palette": {
+    "light": {
+      "background": "#f3effb",
+      "surface": "#fffaff",
+      "text": "#342850",
+      "accent": "#7042a3",
+      "hours": "#7f4cbc",
+      "rate": "#117970",
+      "heatmap": [
+        "#ebe2fa",
+        "#d3c0f7",
+        "#b598e1",
+        "#9469cc",
+        "#693da0"
+      ]
+    },
+    "dark": {
+      "background": "#201b35",
+      "surface": "#302843",
+      "text": "#f5edff",
+      "accent": "#d3afff",
+      "hours": "#cca2fd",
+      "rate": "#77dfca",
+      "heatmap": [
+        "#43335d",
+        "#624987",
+        "#8961b1",
+        "#aa7ce1",
+        "#dfbdff"
+      ]
+    }
+  },
+  "pet": {
+    "idle": "idle.png",
+    "work": "work.gif",
+    "ready": "ready.gif",
+    "tired": "tired.gif",
+    "spent": "spent.gif",
+    "rest": "rest.gif",
+    "sleep": "sleep.gif",
+    "pack": "pack.png",
+    "docked": "docked.png"
+  },
+  "variants": {
+    "work": [
+      "inbox.gif",
+      "clock.gif"
+    ],
+    "rest": [
+      "music.gif",
+      "sip.gif"
+    ]
+  }
+}

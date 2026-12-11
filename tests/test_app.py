@@ -668,12 +668,36 @@ class HTTPTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(data["mode"], "demo")
         self.assertEqual(data["demo_salary"], 180000)
-        self.assertEqual(data["settings"]["annual_salary"], 98765)
+        self.assertEqual(data["settings"]["annual_salary"], data["demo_salary"])
+        self.assertEqual(data["settings"]["salary_history"], [])
+        self.assertFalse(data["privacy"]["storage_path"])
+        self.assertIsNone(data["csrf_token"])
+        self.assertNotIn(str(self.app.store.path), json.dumps(data))
         self.assertEqual(self.app.store.settings()["annual_salary"], 98765)
         self.assertEqual(self.app.store.settings()["salary_history"], history)
         self.assertEqual(data["summary"]["current_annual_salary"], 180000)
         self.assertEqual(self.app.store.sync_status(), before_status)
         self.assertEqual(self.app.store.published_samples(), before_rows)
+
+    def test_demo_payload_is_independent_of_private_settings_and_collector(self):
+        with patch("time.time", return_value=FIXED_NOW):
+            before = self.app.dashboard("today", demo=True)
+            self.app.store.save_settings({
+                "timezone": "Asia/Tokyo", "currency": "JPY", "annual_salary": 67890,
+                "provider": "system", "service_id": SERVICE_ID, "tracking_enabled": True,
+                "workdays": [6], "theoretical_daily_hours": 6, "night_pause_enabled": True,
+                "manual_pauses": [{"start": FIXED_NOW - 100, "end": None}],
+            })
+            self.app.store.record(FIXED_NOW, "connected")
+            self.app.store.sync(FIXED_NOW)
+            with patch.object(self.app.store, "settings", side_effect=AssertionError), \
+                    patch.object(self.app.store, "sync_status", side_effect=AssertionError), \
+                    patch.object(self.app.collector, "dashboard_status", side_effect=AssertionError), \
+                    patch.object(self.app.collector, "power_status", side_effect=AssertionError):
+                after = self.app.dashboard("today", demo=True)
+        self.assertEqual(after, before)
+        self.assertEqual(after["collector"]["state"], "disabled")
+        self.assertNotIn(SERVICE_ID, json.dumps(after))
 
     def test_demo_summary_does_not_reveal_personal_holidays(self):
         today = datetime.fromtimestamp(FIXED_NOW, timezone.utc).date().isoformat()

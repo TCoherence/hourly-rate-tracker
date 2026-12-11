@@ -121,6 +121,34 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(paused["work_time_status"], "paused")
         self.assertEqual(float(paused["work_hours"]), 0)
 
+    def test_csv_includes_paused_months_with_no_other_rows(self):
+        start = datetime(2037, 2, 28, 23, tzinfo=ZONE).timestamp()
+        end = datetime(2037, 4, 1, tzinfo=ZONE).timestamp()
+        self.app.store.save_settings({"manual_pauses": [{"start": start, "end": end}]})
+        status, _, body = self.get("/api/export?format=csv")
+        self.assertEqual(status, 200)
+        rows = list(csv.DictReader(io.StringIO(body.decode("utf-8-sig"))))
+        months = {row["date"][:7] for row in rows}
+        self.assertEqual(months, {"2037-02", "2037-03", "2037-11"})
+        march = [row for row in rows if row["date"].startswith("2037-03")]
+        self.assertEqual(len(march), 31)
+        for row, day in zip(march, self.app.history_month("2037-03")["days"]):
+            self.assertEqual(row["date"], day["date"])
+            self.assertEqual(row["work_time_status"], "paused")
+            self.assertEqual(float(row["work_hours"]), 0)
+            self.assertEqual(float(row["income"]), day["income"])
+
+    def test_csv_includes_open_pause_only_until_now(self):
+        snapshot = self.app.store.export_snapshot()
+        snapshot.update(observations=[], manual_entries=[], sleep_intervals=[])
+        start = datetime(2037, 10, 1, tzinfo=ZONE).timestamp()
+        snapshot["settings"]["manual_pauses"] = [{"start": start, "end": None}]
+        rows = list(csv.DictReader(io.StringIO(csv_daily(snapshot, NOW).decode("utf-8-sig"))))
+        self.assertEqual(len(rows), 31 + 14)
+        self.assertEqual(rows[0]["date"], "2037-10-01")
+        self.assertEqual(rows[-1]["date"], "2037-11-14")
+        self.assertTrue(all(row["work_time_status"] == "paused" for row in rows))
+
     def test_csv_includes_paid_leave_without_vpn_records(self):
         self.app.store.save_settings({"holiday_overrides": [{"date": "2037-10-15", "kind": "paid_holiday"}]})
         expected = next(day for day in self.app.history_month("2037-10")["days"]
@@ -226,7 +254,33 @@ class ExportTests(unittest.TestCase):
         backup["manual_entries"][0]["edit_cutoff"] = int(NOW)
         backup["manual_entries"][0]["edit_cutoff_local"] = "12:00"
         self.assertEqual(self.post("/api/restore", {"backup": backup})[0], 200)
+        self.assertEqual(self.post("/api/settings", {"timezone": "UTC"})[0], 200)
         self.assertEqual(self.app.store.manual_entries()[0]["edit_cutoff_local"], "12:00")
+        self.assertEqual(self.get("/api/export?format=json")[0], 200)
+
+    def test_legacy_cutoff_cannot_move_to_another_day_or_time_after_restore(self):
+        backup = json.loads(self.get("/api/export?format=json")[2])
+        backup["settings"]["timezone"] = "UTC"
+        entry = backup["manual_entries"][0]
+        entry["edit_cutoff"] = int(datetime(2037, 11, 13, 1, tzinfo=ZoneInfo("UTC")).timestamp())
+        entry["intervals"] = [{"start": "00:30", "end": "01:00"}]
+        self.assertNotIn("edit_cutoff_local", entry)
+        self.assertEqual(self.post("/api/restore", {"backup": backup})[0], 200)
+        self.assertEqual(self.post("/api/settings", {"timezone": "Etc/UTC"})[0], 200)
+        # Reject before a provider change can abandon a sleep or publish a sample.
+        self.app.store.begin_sleep(NOW - 10, "connected", NOW - 15)
+        before = self.app.store.export_snapshot()
+        # In Los Angeles the cutoff falls on the previous day. In UTC-1 it
+        # stays on Nov 13 but would move to 00:00 and erase half an hour.
+        for target in (str(ZONE), "Etc/GMT+1"):
+            with self.subTest(timezone=target):
+                status, body = self.post("/api/settings", {"timezone": target, "provider": "cisco"})
+                self.assertEqual(status, 400)
+                self.assertIn("旧版修正", body["error"])
+                self.assertEqual(self.app.store.export_snapshot(), before)
+        self.assertEqual(self.get("/api/history-day?date=2037-11-13")[0], 200)
+        self.assertEqual(self.get("/api/dashboard?period=month")[0], 200)
+        self.assertEqual(self.get("/api/export?format=json")[0], 200)
 
     def test_restore_does_not_import_verification_and_abandons_open_sleep(self):
         self.app.store.save_settings({"provider": "script", "status_script_path": "/tmp/example-status", "tracking_enabled": True})

@@ -184,6 +184,7 @@ if (window.hourlyI18n) window.hourlyI18n.register({
   "未知时段 · 确认为非工作": "Unknown interval · confirmed as non-work",
   "已有未知时段确认，暂不能修改时区，以免改变已确认的历史。其他设置仍可保存。": "The time zone cannot be changed while unknown-time confirmations exist; this protects your confirmed history. Other settings can still be saved.",
   "已有未知时段确认，请先逐条撤销这些确认，再修改时区。": "Undo the individual unknown-time confirmations before changing the time zone.",
+  "修改时区会移动旧版修正的截止时间。请先备份并重新保存这些日期的修正。": "Changing the time zone would move the cutoff of a legacy correction. Back up your data and save the affected corrections again first.",
   "手动修正 · 未计入": "Manual correction · not counted",
   "未知时段": "Unknown interval",
   "采集状态暂不可用。": "Tracking status is unavailable.",

@@ -7,6 +7,15 @@ import Foundation
         _ = NSApplication.shared
         let model = FloatingPetModel()
         precondition(model.status == .unknown)
+        for stage in ["ready", "tired", "spent"] {
+            let frames = (0..<6).map { PetPlayback(seconds: Double($0 * 8) + 0.5, mood: .work, stage: stage, reducedMotion: false) }
+            precondition(frames.map(\.stage) == [nil, stage, nil, stage, nil, stage])
+            precondition(frames.map(\.time) == [0.5, 0.5, 8.5, 8.5, 16.5, 16.5])
+            for mood in [DonkeyMood.sleep, .rest, .neutral] {
+                precondition(PetPlayback(seconds: 9, mood: mood, stage: stage, reducedMotion: false).stage == nil)
+            }
+            precondition(PetPlayback(seconds: 9, mood: .work, stage: stage, reducedMotion: true).stage == nil)
+        }
         precondition(!model.showNumbers && !model.showTime)
 
         // Unknown service data must not show stale values even after the user

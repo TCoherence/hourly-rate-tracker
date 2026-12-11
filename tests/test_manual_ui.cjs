@@ -122,6 +122,49 @@ test("past-day totals include explicit zero, while today and future totals are r
   assert.throws(() => buildEntry({ ...draft, date: "2037-11-13" }, "2037-11-12"));
 });
 
+test("calendar skips duration math on notes left after the last confirmation is undone", () => {
+  const { emptySupplement, unknownOnlyEntry } = require("../static/manual.js");
+  const note = {kind:"intervals", intervals:[], note:"retained"};
+  assert.equal(emptySupplement(note), true);
+  assert.equal(unknownOnlyEntry(note), false);
+  assert.equal(emptySupplement({...note, kind:"intervals_override"}), false);
+});
+
+test("all history forms carry the version of the original record, including empty days", () => {
+  const { checkDaySnapshot } = require("../static/manual.js");
+  const date = "2037-11-11", today = "2037-11-12", timezone = "America/Los_Angeles";
+  const revision = "a".repeat(64), other = "b".repeat(64);
+  const detail = {date, timezone, edit_revision:revision};
+  checkDaySnapshot(date, timezone, revision, detail);
+  assert.throws(() => checkDaySnapshot(date, timezone, other, detail));
+  assert.throws(() => checkDaySnapshot(date, "UTC", revision, detail));
+  assert.throws(() => checkDaySnapshot(today, timezone, revision, detail));
+  assert.throws(() => checkDaySnapshot(date, timezone, undefined, detail));
+  const intervals = [{start:"09:00",end:"17:00"}];
+  for (const draft of [{date, kind:"daily_total",hours:8}, {date, kind:"intervals",intervals},
+                       {date, kind:"intervals_override",intervals}, {date:today, kind:"intervals",intervals}]) {
+    const entry = buildEntry(draft, today, null, revision);
+    assert.deepEqual(entry, {...draft, note:"", edit_revision:revision});
+    assert.throws(() => buildEntry(draft, today, null, null));
+    assert.throws(() => buildEntry(draft, today, null, "invalid"));
+  }
+});
+
+test("preview and merge use the service's elapsed minutes and reject skipped or repeated endpoints", () => {
+  const { elapsedMinutes } = require("../static/manual.js");
+  const spring = [{start:0,end:119,offset:-480},{start:180,end:1440,offset:-420}];
+  const autumn = [{start:0,end:59,offset:-420},{start:120,end:1440,offset:-480}];
+  const wholeDay = normalizeIntervals([{start:"00:00",end:"24:00"}]);
+  assert.equal(elapsedMinutes(wholeDay), 24*60);
+  assert.equal(elapsedMinutes(wholeDay, spring), 23*60);
+  assert.equal(elapsedMinutes(wholeDay, autumn), 25*60);
+  assert.throws(() => elapsedMinutes(normalizeIntervals([{start:"02:30",end:"04:00"}]), spring));
+  assert.throws(() => elapsedMinutes(normalizeIntervals([{start:"00:00",end:"01:30"}]), autumn));
+  const spans = [{start:"00:00",end:"00:30"},{start:"03:30",end:"04:00"}];
+  assert.equal(mergeIntervals(spans, 0, spring).added, 120);
+  assert.equal(mergeIntervals(spans, 0, autumn).gap, 240);
+});
+
 test("today's structured intervals produce the unchanged API shape", () => {
   const result = buildEntry({ date: "2037-11-12", kind: "intervals", note: "午后补录", intervals: [{ start: "08:00", end: "15:00" }, { start: "18:00", end: "20:00" }] }, "2037-11-12");
   assert.deepEqual(result, { date: "2037-11-12", kind: "intervals", note: "午后补录", intervals: [{ start: "08:00", end: "15:00" }, { start: "18:00", end: "20:00" }] });

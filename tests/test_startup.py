@@ -493,6 +493,33 @@ if os.path.basename(sys.argv[0]) in ("app.py", "-c"):
             if launcher.running(self.directory):
                 launcher.stop(self.directory)
 
+    def test_explicit_upgrade_replaces_only_mismatched_service(self):
+        self.seed()
+        legacy = "from backend import http\nhttp.SERVICE_IDENTITY = 'older'\n" + FAKE_SERVER
+        with patch.dict(globals(), {"FAKE_SERVER": legacy}):
+            old, access = self.start_server()
+        self.assertFalse(access["compatible"])
+        original = snapshot(self.directory)
+        command = [sys.executable, str(ROOT / "launcher.py"), "--data-dir", str(self.directory),
+                   "--port", "0", "--no-browser"]
+        reuse = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=10, check=True)
+        self.assertIn("Reusing a different service version", reuse.stderr)
+        self.assertIsNone(old.poll())
+        self.assertEqual(launcher.running(self.directory), access)
+        command.append("--restart-if-incompatible")
+        try:
+            subprocess.run(command, cwd=ROOT, capture_output=True, timeout=30, check=True)
+            self.assertEqual(old.wait(timeout=5), 0)
+            new = launcher.running(self.directory)
+            self.assertTrue(new["compatible"])
+            self.assertNotEqual(access["session_token"], new["session_token"])
+            subprocess.run(command, cwd=ROOT, capture_output=True, timeout=10, check=True)
+            self.assertEqual(launcher.running(self.directory), new)
+            self.assertEqual(dict(snapshot(self.directory)[1])["manual_entries"], dict(original[1])["manual_entries"])
+        finally:
+            if launcher.running(self.directory):
+                launcher.stop(self.directory)
+
     def test_concurrent_launchers_reuse_one_service_and_can_stop_it(self):
         self.seed()
         self.gate_initial_sync()
@@ -505,6 +532,11 @@ if os.path.basename(sys.argv[0]) in ("app.py", "-c"):
                 self.assertEqual(process.returncode, 0, stdout + stderr)
             access = launcher.running(self.directory)
             self.assertIsNotNone(access)
+            self.assertTrue(access["compatible"])
+            launcher.stop(self.directory, only_if_incompatible=True)
+            self.assertEqual(launcher.running(self.directory), access)
+            with patch.object(launcher, "SERVICE_IDENTITY", "different"):
+                self.assertFalse(launcher.running(self.directory)["compatible"])
             self.wait_for_gate('waiting')
             self.assertFalse((self.gate / 'synced').exists())
             initialized = self.initialized_children()

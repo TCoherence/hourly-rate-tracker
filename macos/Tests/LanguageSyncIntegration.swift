@@ -137,6 +137,9 @@ import WebKit
         precondition(appearance?.pet.poses?["idle"] == "/api/appearance/assets/cat/idle.png")
         precondition(delegate.model.skin?.poses["work"]?.animation != nil)
         precondition(delegate.model.skin?.poses["docked"]?.still != nil)
+        for stage in ["ready", "tired", "spent"] {
+            precondition(delegate.model.skin?.poses[stage]?.animation != nil)
+        }
         guard let skin = delegate.model.skin, let alternatives = skin.variants["work"], alternatives.count == 2 else { throw Failure.missingMenu }
         precondition(skin.image(for: "work", reduceMotion: false, at: 0)?.still === skin.poses["work"]?.still)
         precondition(skin.image(for: "work", reduceMotion: false, at: 8)?.still === alternatives[0].still)
@@ -189,29 +192,46 @@ import WebKit
         precondition(delegate.model.palettes.isEmpty && delegate.model.skin?.poses["work"]?.animation != nil)
         let stored = try await bridge.displayPreferences().appearance
         precondition(stored?.pet.poses?["idle"]?.range(of: #"/assets/[a-f0-9]{64}/idle\.png$"#, options: .regularExpression) != nil)
-        _ = try await view.evaluateJavaScript("document.getElementById('open-appearance').click()")
-        for _ in 0..<100 {
-            if (try? await view.evaluateJavaScript(ready)) as? Bool == true { break }
-            try await Task.sleep(for: .milliseconds(50))
+        for (id, firstAction, accent) in [
+            ("rain-cafe", "notes", "#f3b18a"), ("jungle-monkey", "inbox", "#b4df78"),
+            ("sky-pup", "inbox", "#91c9ff"), ("aurora-penguin", "inbox", "#d3afff")
+        ] {
+            let previous = delegate.model.skin?.poses["idle"]?.still
+            delegate.showPet()
+            _ = try await view.evaluateJavaScript("document.getElementById('open-appearance').click()")
+            for _ in 0..<100 {
+                if (try? await view.evaluateJavaScript(ready)) as? Bool == true { break }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            guard try await view.evaluateJavaScript(ready) as? Bool == true else { throw Failure.timeout }
+            _ = try await view.evaluateJavaScript("""
+              (() => {
+                const theme = document.getElementById('appearance-theme');
+                theme.value = '\(id)';
+                theme.dispatchEvent(new Event('change'));
+                document.getElementById('appearance-next-action').click();
+                if (!document.getElementById('appearance-pet-image').src.endsWith('/\(id)/\(firstAction).gif')) {
+                  throw new Error('Action preview unavailable for \(id)');
+                }
+                document.getElementById('appearance-apply').click();
+              })();
+            """)
+            for _ in 0..<100 {
+                delegate.refreshDisplayPreferences()
+                if delegate.model.palettes["dark"]?.accent == accent,
+                   let image = delegate.model.skin?.poses["idle"]?.still, image !== previous { break }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            guard delegate.model.palettes["dark"]?.accent == accent, let skin = delegate.model.skin,
+                  let image = skin.poses["idle"]?.still, image !== previous else { throw Failure.timeout }
+            for pose in ["work", "rest"] {
+                precondition(skin.variants[pose]?.count == 2)
+                precondition(skin.variants[pose]?.allSatisfy { $0.animation != nil } == true)
+            }
+            precondition(skin.poses["pack"] != nil && skin.poses["docked"] != nil)
+            for stage in ["ready", "tired", "spent"] { precondition(skin.poses[stage]?.animation != nil) }
+            try await checkPetLayout(delegate, prefix: id)
         }
-        guard try await view.evaluateJavaScript(ready) as? Bool == true else { throw Failure.timeout }
-        _ = try await view.evaluateJavaScript("""
-          const theme = document.getElementById('appearance-theme');
-          theme.value = 'rain-cafe';
-          theme.dispatchEvent(new Event('change'));
-          document.getElementById('appearance-next-action').click();
-          if (!document.getElementById('appearance-pet-image').src.endsWith('/rain-cafe/notes.gif')) throw new Error('Rainy action preview unavailable');
-          document.getElementById('appearance-apply').click();
-          true;
-        """)
-        for _ in 0..<100 {
-            delegate.refreshDisplayPreferences()
-            if delegate.model.palettes["dark"]?.accent == "#f3b18a", delegate.model.skin?.variants["rest"]?.count == 2 { break }
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        precondition(delegate.model.palettes["dark"]?.accent == "#f3b18a")
-        precondition(delegate.model.skin?.variants["work"]?.count == 2 && delegate.model.skin?.variants["rest"]?.count == 2)
-        try await checkPetLayout(delegate, prefix: "rain")
         print("APPEARANCE_SYNC_INTEGRATION_OK")
     }
 
@@ -223,9 +243,21 @@ import WebKit
         window.setFrameOrigin(NSPoint(x: screen.visibleFrame.midX - 64, y: screen.visibleFrame.midY))
         let anchor = window.frame
 
-        // Measure pixels of the orange coat in the drawn AppKit window. A
+        // Moving paws and props change the colored pixel bounds even if the
+        // GIF stays fixed. Compare its actual AppKit frame in screen coordinates.
+        func animationFrame(in view: NSView) -> NSRect? {
+            if let image = view as? NSImageView, image.animates, image.image != nil {
+                return window.convertToScreen(image.convert(image.bounds, to: nil))
+            }
+            for child in view.subviews {
+                if let frame = animationFrame(in: child) { return frame }
+            }
+            return nil
+        }
+
+        // Measure the coat or cheek colors in the drawn AppKit window. A
         // valid model and a nominal SwiftUI frame can both miss GIF overflow.
-        func paintedCat(_ name: String) throws -> NSRect {
+        func paintedPet(_ name: String) throws -> NSRect {
             content.layoutSubtreeIfNeeded()
             content.displayIfNeeded()
             guard let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { throw Failure.missingMenu }
@@ -237,9 +269,15 @@ import WebKit
             var minX = bitmap.pixelsWide, minY = bitmap.pixelsHigh, maxX = -1, maxY = -1
             for y in 0..<bitmap.pixelsHigh {
                 for x in 0..<bitmap.pixelsWide {
-                    guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB),
-                          color.redComponent > 0.72, color.greenComponent > 0.38, color.greenComponent < 0.78,
-                          color.blueComponent < 0.49, color.alphaComponent > 0.95 else { continue }
+                    guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                          color.alphaComponent > 0.95 else { continue }
+                    if prefix == "cat" || prefix == "rain-cafe" {
+                        guard color.redComponent > 0.72, color.greenComponent > 0.38,
+                              color.greenComponent < 0.78, color.blueComponent < 0.49 else { continue }
+                    } else {
+                        guard color.redComponent > 0.90, (0.56...0.66).contains(color.greenComponent),
+                              (0.42...0.68).contains(color.blueComponent) else { continue }
+                    }
                     minX = min(minX, x); maxX = max(maxX, x)
                     minY = min(minY, y); maxY = max(maxY, y)
                 }
@@ -251,8 +289,10 @@ import WebKit
         }
 
         try await Task.sleep(for: .milliseconds(250))
-        let compact = try paintedCat(prefix + "-compact")
+        let compact = try paintedPet(prefix + "-compact")
         let slot = NSRect(x: anchor.midX - 44, y: anchor.maxY - 50, width: 88, height: 46)
+        guard let originalFrame = animationFrame(in: content) else { throw Failure.missingMenu }
+        precondition(originalFrame.size == slot.size, "\(prefix) unexpected GIF size: \(originalFrame)")
         precondition(slot.insetBy(dx: -1, dy: -1).contains(compact), "Compact GIF paint escaped its slot: \(compact), expected \(slot)")
         for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             guard let event = NSEvent.mouseEvent(with: kind, location: NSPoint(x: 64, y: 50), modifierFlags: [],
@@ -262,13 +302,12 @@ import WebKit
         }
         try await Task.sleep(for: .milliseconds(250))
         precondition(window.frame.width == 228, "Clicking the animated pet should open details")
-        let expanded = try paintedCat(prefix + "-expanded")
+        let expanded = try paintedPet(prefix + "-expanded")
         precondition(slot.insetBy(dx: -1, dy: -1).contains(expanded), "Expanded GIF paint escaped its original slot: \(expanded), expected \(slot)")
-        precondition(abs(compact.width - expanded.width) <= 2 && abs(compact.height - expanded.height) <= 2,
-                     "Expanding details should preserve the visible pet size")
+        precondition(animationFrame(in: content) == originalFrame, "\(prefix) moved or resized when expanded")
         delegate.model.status = .paused
         try await Task.sleep(for: .milliseconds(200))
-        let resting = try paintedCat(prefix + "-resting")
+        let resting = try paintedPet(prefix + "-resting")
         precondition(slot.insetBy(dx: -1, dy: -1).contains(resting), "The resting GIF should stay in the same slot")
     }
 }

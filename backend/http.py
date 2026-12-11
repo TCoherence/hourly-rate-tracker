@@ -18,7 +18,7 @@ from backend.appearance import MAX_ZIP_BYTES, PackError, example_zip
 from backend.autostart import AutostartError, LoginItem
 from backend.browser_auth import write_private_json
 from backend.domain.holidays import holiday_month
-from backend.paths import ROOT
+from backend.paths import ROOT, SERVICE_IDENTITY, SERVICE_INFO
 from backend.storage.binary_backup import MAX_SQLITE_BYTES, snapshot_file
 from backend.storage.exporting import BackupTooLarge, MAX_RESTORE_BYTES, serialize_backup, csv_daily
 from backend.storage.store import UnknownTimezoneChangeError
@@ -97,6 +97,8 @@ def handler_for(app):
             self.send_header("Cross-Origin-Resource-Policy", "same-origin")
             self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
             route = urlsplit(self.path).path
+            if status == 200 and route == "/api/session":
+                self.send_header("X-Hourly-Service", SERVICE_IDENTITY)
             if (200 <= status < 300 and route.startswith("/api/") and route != "/api/health"
                     and self.allowed_host()
                     and (self.token_matches(self.headers.get("X-Session-Token", ""), app.session_token)
@@ -130,7 +132,8 @@ def handler_for(app):
                     return self.reply(200, example_zip(), "application/zip", "office-cat-theme.zip")
                 except (OSError, ValueError):
                     return self.reply(503, {"error": "invalid_file"})
-            asset = re.fullmatch(r"/api/appearance/assets/(cat|rain-cafe|[a-f0-9]{64})/([A-Za-z0-9_-]{1,48}\.(png|gif))", path.path)
+            # Built-in slugs and imported hashes both require a registered manifest in Appearance.asset.
+            asset = re.fullmatch(r"/api/appearance/assets/([a-z][a-z0-9-]{0,31}|[a-f0-9]{64})/([A-Za-z0-9_-]{1,48}\.(png|gif))", path.path)
             if asset:
                 ident, name, extension = asset.groups()
                 try:
@@ -191,7 +194,8 @@ def handler_for(app):
                 if period not in PERIODS:
                     return self.reply(400, {"error": "不支持的统计周期"})
                 try:
-                    return self.reply(200, app.dashboard(period, query.get("demo", ["0"])[0] == "1"))
+                    dashboard = app.dashboard(period, query.get("demo", ["0"])[0] == "1")
+                    return self.reply(200, {**dashboard, "service": SERVICE_INFO})
                 except Exception:
                     return self.reply(500, {"error": "本机汇总失败；原始记录仍保存在本机"})
             if path.path == "/api/vpn-services":
@@ -288,11 +292,14 @@ def handler_for(app):
                     body = json.loads(raw_body)
                 if not isinstance(body, dict):
                     raise ValueError("请求应为对象")
-                if route == "/api/appearance":
+                if route in ("/api/appearance", "/api/appearance/remove"):
                     try:
+                        if route == "/api/appearance/remove":
+                            return self.reply(200, app.appearance.remove_pack(body))
                         return self.reply(200, app.appearance.select(body))
                     except PackError as error:
-                        return self.reply(400, {"error": str(error)})
+                        status = 409 if str(error) in ("in_use", "stale") else 400
+                        return self.reply(status, {"error": str(error)})
                     except OSError:
                         return self.reply(500, {"error": "save"})
                 if route in ("/api/browser-auth/pair", "/api/browser-auth/extend", "/api/browser-auth/revoke-all"):
@@ -361,10 +368,15 @@ def handler_for(app):
                         if route == "/api/manual-entries":
                             if set(body) != {"entries"}:
                                 raise ValueError("请提供要保存的补录记录")
+                            if isinstance(body["entries"], list) and any(
+                                    isinstance(item, dict) and "edit_revision" not in item for item in body["entries"]):
+                                raise ValueError("请重新读取工作历史，取得当前记录版本")
                             return self.reply(200, app.save_manual_entries(body["entries"]))
-                        if set(body) != {"date"}:
+                        if set(body) == {"date"} or not isinstance(body.get("edit_revision"), str):
+                            raise ValueError("请重新读取工作历史，取得当前记录版本")
+                        if set(body) != {"date", "edit_revision"}:
                             raise ValueError("请提供要撤销的补录日期")
-                        return self.reply(200, app.delete_manual_entry(body["date"]))
+                        return self.reply(200, app.delete_manual_entry(body["date"], body["edit_revision"]))
                     except ValueError as error:
                         return self.reply(400, {"error": str(error)})
                 if route == "/api/settings":

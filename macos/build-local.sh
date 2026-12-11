@@ -52,13 +52,22 @@ done
 for file in app.js appearance.js dashboard-translations.js draft-undo.js history-calendar-core.js history-calendar.js i18n.js index.html logs.html logs.js manual.css manual.js style.css theme.js timeline.css; do
   cp "$project_dir/static/$file" "$backend/static/$file"
 done
-mkdir -p "$backend/static/appearance/cat"
-for file in theme.json idle.png work.gif rest.gif sleep.gif pack.png docked.png notes.gif clock.gif stretch.gif; do
-  cp "$project_dir/static/appearance/cat/$file" "$backend/static/appearance/cat/$file"
+copy_theme() {
+  local theme="$1" file
+  shift
+  mkdir -p "$backend/static/appearance/$theme"
+  for file in theme.json idle.png work.gif rest.gif sleep.gif pack.png docked.png ready.gif tired.gif spent.gif "$@"; do
+    cp "$project_dir/static/appearance/$theme/$file" "$backend/static/appearance/$theme/$file"
+  done
+}
+mkdir -p "$backend/static/appearance/donkey"
+for file in ready.gif tired.gif spent.gif; do
+  cp "$project_dir/static/appearance/donkey/$file" "$backend/static/appearance/donkey/$file"
 done
-mkdir -p "$backend/static/appearance/rain-cafe"
-for file in theme.json idle.png work.gif rest.gif sleep.gif pack.png docked.png notes.gif window.gif sip.gif stretch.gif; do
-  cp "$project_dir/static/appearance/rain-cafe/$file" "$backend/static/appearance/rain-cafe/$file"
+copy_theme cat notes.gif clock.gif stretch.gif
+copy_theme rain-cafe notes.gif window.gif sip.gif stretch.gif
+for theme in jungle-monkey sky-pup aurora-penguin; do
+  copy_theme "$theme" inbox.gif clock.gif music.gif sip.gif
 done
 if [ -n "$runtime_dir" ]; then
   /usr/bin/ditto "$runtime_dir" "$app/Contents/Resources/runtime"

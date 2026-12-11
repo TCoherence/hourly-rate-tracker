@@ -138,6 +138,16 @@ def _midnight(day: date, zone: ZoneInfo) -> float:
     return datetime.combine(day, daytime(), zone).timestamp()
 
 
+def unique_wall_timestamp(wall: datetime, zone: ZoneInfo) -> float | None:
+    """Resolve a naive local time only when it identifies exactly one instant."""
+    first = wall.replace(tzinfo=zone, fold=0)
+    # ZoneInfo gives the two alternative offsets for both a gap and a fold.
+    # Neither case can be represented by the editor's HH:MM alone.
+    if first.utcoffset() != first.replace(fold=1).utcoffset():
+        return None
+    return first.timestamp()
+
+
 def _dates(start: date, end_exclusive: date):
     while start < end_exclusive:
         yield start
@@ -720,17 +730,26 @@ def _manual_records(entries, now, config):
             raise ValueError("未知时段修正无效")
         if corrections:
             resolved = []
+            unresolved = []
             for item in corrections:
                 if (not isinstance(item, dict) or set(item) != {"id", "start", "end", "state"}
                         or not isinstance(item["id"], str) or len(item["id"]) != 32
                         or any(c not in "0123456789abcdef" for c in item["id"])
                         or item["state"] not in ("work", "nonwork")):
                     raise ValueError("未知时段修正无效")
-                begin = datetime.combine(day, _clock(item["start"]), zone).timestamp()
-                finish = (_midnight(day + timedelta(days=1), zone) if item["end"] == "24:00"
-                          else datetime.combine(day, _clock(item["end"]), zone).timestamp())
-                if finish <= begin:
+                local_start = datetime.combine(day, _clock(item["start"]))
+                local_end = (datetime.combine(day + timedelta(days=1), daytime()) if item["end"] == "24:00"
+                             else datetime.combine(day, _clock(item["end"])))
+                if local_end <= local_start:
                     raise ValueError("未知时段修正无效")
+                begin = unique_wall_timestamp(local_start, zone)
+                finish = unique_wall_timestamp(local_end, zone)
+                if begin is None or finish is None or finish <= begin:
+                    # A legacy confirmation may no longer identify an instant,
+                    # e.g. after restoring old timezone rules. Keep the original
+                    # payload available to undo without guessing or blocking reads.
+                    unresolved.append(item["id"])
+                    continue
                 resolved.append((begin, finish, item["state"]))
             if len({item["id"] for item in corrections}) != len(corrections):
                 raise ValueError("未知时段修正无效")
@@ -739,6 +758,7 @@ def _manual_records(entries, now, config):
                 raise ValueError("未知时段修正不能重叠")
             entry["unknown_corrections"] = [dict(item) for item in corrections]
             entry["_unknown_corrections"] = ordered
+            entry["_unresolved_unknown_ids"] = unresolved
         result[day] = entry
     return result
 
@@ -1110,6 +1130,7 @@ def history_day(samples, settings, day, now, manual_entries=None, sleep_interval
             protected_tail_intervals.append({"start": local_a.strftime("%H:%M"), "end": local_b.strftime("%H:%M")})
     return {"date": day.isoformat(), "timezone": str(zone), "segments": details, "raw_segments": raw_details,
             "unknown_overridden": unknown_overridden,
+            "unresolved_unknown_ids": entry.get("_unresolved_unknown_ids", []) if entry else [],
             "manual_entry": {k: v for k, v in entry.items() if not k.startswith('_')} if entry else None,
             "editable_intervals": editable, "editable_reason": reason, "edit_cutoff": edit_cutoff,
             "protected_tail_intervals": protected_tail_intervals,
@@ -1141,6 +1162,17 @@ def calendar_month(samples, settings, first, now=None, manual_entries=None, slee
                          config, annual_days, unknown_seconds=unknown.get(day, 0.0),
                          paused_seconds=paused.get(day, 0.0), future=day > local_today)
             for day in _dates(first, last)]
+
+
+def workday_stage(hours, standard):
+    """Today’s actual work only. Clients show the pose while recording."""
+    if hours >= standard + 4:
+        return "spent"
+    if hours >= standard + 2:
+        return "tired"
+    if hours >= standard:
+        return "ready"
+    return None
 
 
 def summarize(samples, settings, period="week", now=None, manual_entries=None, sleep_intervals=None) -> dict:
@@ -1278,6 +1310,7 @@ def summarize(samples, settings, period="week", now=None, manual_entries=None, s
         "end": local_now.isoformat(),
         "theoretical_rate": theoretical_rate,
         "theoretical_daily_hours": config["theoretical_daily_hours"],
+        "pet_stage": workday_stage(period_days[-1]["work_hours"], config["theoretical_daily_hours"]),
         "current_annual_salary": salary,
         "salary_incomplete": salary_incomplete,
         "rate_status": rate_status,

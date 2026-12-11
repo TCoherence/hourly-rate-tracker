@@ -4,11 +4,15 @@
 
 Open **Appearance** in the web dashboard or Mac menu bar. Choose a matching palette and desktop pet together, or expand **Customize palette and pet** to mix and match. Preview the animations and select **Apply** to update the authorized local dashboard and Mac widget. Imported packs and your choices live in `appearance-packs/` and `appearance.json` in your local data directory.
 
+同一份配置和图片重新打包后再导入，会预览已有主题包，不再占用新的名额。本机最多保存 32 个导入包。展开「管理已导入的主题包」可预览和移除旧包。正在使用其中的配色或桌宠时，请先换用其他选项并应用。移除后需要原 ZIP 才能重新导入。
+
+Repacking the same configuration and images opens the existing pack for preview without using another slot. You can store up to 32 imported packs. Expand **Manage imported packs** to preview or remove one. If its palette or pet is in use, switch to another option and choose **Apply** first. Keep the original ZIP in case you want to import it again.
+
 ## 做第一个主题包 / Make your first pack
 
-从「外观」下载「示例 ZIP」，或从[仓库里的办公室猫示例](../static/appearance/cat)开始。示例包含完整的 `theme.json`、海盐玻璃的浅色和深色配色，以及六种动作的素材。如果想从源码生成同一份示例包，在仓库根目录运行下面的命令。
+从「外观」下载「示例 ZIP」，或从[仓库里的办公室猫示例](../static/appearance/cat)开始。示例包含完整的 `theme.json`、海盐玻璃的浅色和深色配色，以及九种动作的素材。如果想从源码生成同一份示例包，在仓库根目录运行下面的命令。
 
-Choose **Example ZIP** in Appearance, or start with the [Office Cat example in the repository](../static/appearance/cat). It includes a complete `theme.json`, both Sea Glass palettes, and artwork for all six poses. To build the same sample ZIP from source, run this from the repository root.
+Choose **Example ZIP** in Appearance, or start with the [Office Cat example in the repository](../static/appearance/cat). It includes a complete `theme.json`, both Sea Glass palettes, and artwork for all nine poses. To build the same sample ZIP from source, run this from the repository root.
 
 ```sh
 python3 -c 'from pathlib import Path; from backend.appearance import example_zip; Path("office-cat-theme.zip").write_bytes(example_zip())'
@@ -38,12 +42,14 @@ This minimal pet uses one still image. A pack can also provide only a `palette`.
 ```
 
 - `idle` 必须是 PNG。其他动作可省略并回退到待机图。`work`、`rest`、`sleep` 和 `pack` 支持 PNG 或 GIF，`docked` 使用 PNG。「减少动态效果」会用待机图代替 GIF。
+- 在 `pet` 里可选填 `ready`、`tired`、`spent`（PNG 或 GIF）。计时中，今天实际记录的工时达到每日标准、标准加 2 小时、标准加 4 小时时，分别与普通工作动作交替播放。缺少对应图片时继续普通工作动作。开启「减少动态效果」会停止轮换。
 - 可以在 `theme.json` 顶层加 `"variants": {"work": ["notes.gif", "window.gif"], "rest": ["stretch.gif"]}`。对应的 `pet.work` 或 `pet.rest` 是首个动作，两种状态各可加 1–3 个不同素材。Web 和 Mac 每 8 秒轮换一次，点预览里的「下个动作」可以马上查看。
 - 素材用透明背景，同一桌宠的常规动作使用相同画布和主体位置。靠边图可以裁成小头像。ZIP 和解压后内容各最多 12 MiB，单张图最多 3 MiB，每边最多 1024 像素。GIF 最多 120 帧，画布面积乘帧数最多 16,777,216。
 - `palette` 下分别定义 `light`、`dark`，每组填写 `background`、`surface`、`text`、`accent`、`hours`、`rate` 和 5 个 `heatmap` 色阶。颜色用 `#RRGGBB`。文字和强调色需要与背景及卡片达到 4.5:1，对工时和时薪曲线要求 3:1。
 - `theme.json` 与素材放在同一层。可以带上 `LICENSE`、`LICENSE.txt` 或 `README.md`。分享前确认你有权分发相应素材。
 
 - `idle` is a required PNG. Omitted actions use the idle artwork. `work`, `rest`, `sleep`, and `pack` take PNG or GIF. `docked` takes PNG. Reduce Motion substitutes the idle image for GIFs.
+- Optional `pet.ready`, `pet.tired` and `pet.spent` images (PNG or GIF) alternate with work actions while tracking. They trigger at today's recorded hours reaching the daily target, two hours over, and four hours over. Missing stages leave the work cycle intact. Reduce Motion disables rotation.
 - Add a top-level `"variants": {"work": ["notes.gif", "window.gif"], "rest": ["stretch.gif"]}` to rotate artwork. Each state starts with its existing `pet.work` or `pet.rest` image and accepts one to three distinct alternatives. Web and Mac rotate every eight seconds. Select **Next action** to try each one in the preview.
 - Use transparent backgrounds and align the character consistently across actions. Docked art can be a small cropped portrait. The ZIP and unpacked contents are each limited to 12 MiB. Each image can be up to 3 MiB and 1024 pixels on either side. GIFs support up to 120 frames and 16,777,216 canvas pixels across all frames.
 - A `palette` includes separate `light` and `dark` color sets with `background`, `surface`, `text`, `accent`, `hours`, `rate`, and five `heatmap` colors. Use `#RRGGBB` values. Text and accents need 4.5:1 contrast against the surface and background, and chart lines need 3:1.

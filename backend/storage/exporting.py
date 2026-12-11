@@ -3,6 +3,7 @@ from bisect import bisect_left, bisect_right
 import csv
 from datetime import date, datetime, timedelta, timezone
 import io
+from itertools import chain
 import json
 import math
 from zoneinfo import ZoneInfo
@@ -57,10 +58,14 @@ def csv_daily(snapshot, now):
     sleeps = [s for s in snapshot["sleep_intervals"] if not s["abandoned"] and s["start"] <= now]
     months = {datetime.fromtimestamp(s["ts"], zone).date().replace(day=1) for s in samples}
     months.update(date.fromisoformat(e["date"]).replace(day=1) for e in manual)
-    for s in sleeps:
-        month = datetime.fromtimestamp(s["start"], zone).date().replace(day=1)
-        last = datetime.fromtimestamp(min(s["end"] if s["end"] is not None else now, now), zone).date().replace(day=1)
-        while month <= last:
+    # Pausing can leave a whole month with no observations. Treat all these
+    # intervals as [start, end) in the same timezone as calendar_month.
+    for interval in chain(sleeps, settings.get("manual_pauses", [])):
+        end = min(interval["end"] if interval["end"] is not None else now, now)
+        if interval["start"] >= end:
+            continue
+        month = datetime.fromtimestamp(interval["start"], zone).date().replace(day=1)
+        while datetime(month.year, month.month, 1, tzinfo=zone).timestamp() < end:
             months.add(month)
             month = _next_month(month)
 

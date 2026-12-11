@@ -39,6 +39,9 @@
   "pet": {
     "idle": "idle.png",
     "work": "work.gif",
+    "ready": "ready.gif",
+    "tired": "tired.gif",
+    "spent": "spent.gif",
     "rest": "rest.gif",
     "sleep": "sleep.gif",
     "pack": "pack.png",

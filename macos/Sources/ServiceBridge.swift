@@ -51,6 +51,15 @@ final class ServiceBridge: NSObject, URLSessionTaskDelegate {
     }
 
     struct Dashboard: Decodable {
+        struct Service: Decodable {
+            let version: String
+            let revision: Int
+
+            func matches(_ clientVersion: String?) -> Bool {
+                revision == 1 && (clientVersion == nil || version == clientVersion)
+            }
+        }
+        let service: Service?
         struct Settings: Decodable {
             let trackingEnabled: Bool
             let theoreticalDailyHours: Double
@@ -100,6 +109,7 @@ final class ServiceBridge: NSObject, URLSessionTaskDelegate {
             let workHours: Double
             let deltaPercent: Double?
             let periodDays: [Day]?
+            let petStage: String?
 
             enum CodingKeys: String, CodingKey {
                 case actualRate = "actual_rate"
@@ -107,6 +117,7 @@ final class ServiceBridge: NSObject, URLSessionTaskDelegate {
                 case workHours = "work_hours"
                 case deltaPercent = "delta_percent"
                 case periodDays = "period_days"
+                case petStage = "pet_stage"
             }
 
             var rateChange: Double? {
@@ -139,7 +150,7 @@ final class ServiceBridge: NSObject, URLSessionTaskDelegate {
         let vpnVerification: VPNVerification?
 
         enum CodingKeys: String, CodingKey {
-            case settings, collector, summary
+            case settings, collector, summary, service
             case vpnVerification = "vpn_verification"
         }
 
@@ -265,7 +276,7 @@ final class ServiceBridge: NSObject, URLSessionTaskDelegate {
     }
 
     func appearanceAsset(_ path: String) async throws -> Data {
-        let pattern = #"^/api/appearance/assets/(cat|rain-cafe|[a-f0-9]{64})/[A-Za-z0-9_-]{1,48}\.(png|gif)$"#
+        let pattern = #"^/api/appearance/assets/([a-z][a-z0-9-]{0,31}|[a-f0-9]{64})/[A-Za-z0-9_-]{1,48}\.(png|gif)\z"#
         guard path.range(of: pattern, options: .regularExpression) != nil else { throw BridgeError.invalidResponse }
         return try await request(path, access: readAccess())
     }

@@ -165,6 +165,7 @@
   const t = function (source, args) { return source == null ? source : window.hourlyI18n ? window.hourlyI18n.t(source, args) : source; };
   const locale = function () { return window.hourlyI18n && window.hourlyI18n.language() === "en" ? "en-US" : "zh-CN"; };
   if (window.hourlyI18n) window.hourlyI18n.register({
+    "此开关只影响演示预览。":"This control affects the demo only.",
     "上个月":"Previous month", "下个月":"Next month",
     "带薪假日":"Paid holiday", "工作日":"Workday", "休息日":"Day off", "个人调整":"Custom override", "预设":"Preset",
     "正在读取节假日预设…":"Loading holiday preset…", "预设暂时无法读取；个人调整仍可保存。":"Could not load the preset; custom adjustments can still be saved.",
@@ -250,8 +251,12 @@
     finally { pairToken = ""; updateBrowserAuthStatus(); }
   }
   async function currentCsrf() {
+    const sequence = modeSequence;
     const response = await fetch("/api/session", { cache: "no-store", credentials: "same-origin", headers: authHeaders() });
-    if (response.status === 401 || response.status === 403) { showAuthError(); throw new Error(t("本机授权已失效，请通过启动入口重新打开。")); }
+    if (response.status === 401 || response.status === 403) {
+      if (sequence === modeSequence) showAuthError();
+      throw new Error(t("本机授权已失效，请通过启动入口重新打开。"));
+    }
     if (!response.ok) throw new Error(t("无法确认本机连接，请稍后重试。"));
     const session = await response.json();
     if (typeof session.csrf_token !== "string" || !session.csrf_token) throw new Error(t("本机连接信息不完整，请稍后重试。"));
@@ -297,7 +302,7 @@
         ((externalTimeEpoch && value.epoch !== externalTimeEpoch) || value.time_revision > externalTimeBaseline)) externalTimeHold = false;
     const numbers = value.numbers_hidden || pendingNumberHides > 0 || externalNumberHold;
     const time = value.time_hidden || pendingTimeHides > 0 || externalTimeHold;
-    if (hideNumbers() !== numbers || hideTime() !== time) window.hourlyPrivacy.applyShared(numbers, time);
+    if (window.hourlyPrivacy.isNumbersHidden() !== numbers || window.hourlyPrivacy.isTimeHidden() !== time) window.hourlyPrivacy.applyShared(numbers, time);
     window.dispatchEvent(new CustomEvent("hourly:display-preferences", { detail: value }));
     return value;
   }
@@ -362,6 +367,7 @@
   let settingsBaseline = null;
   let settingsSaving = false;
   let mode = query.get("demo") === "1" ? "demo" : "live";
+  let modeSequence = 0;
   let period = ["today", "week", "month", "quarter", "half", "year", "rolling_year"].includes(query.get("period")) ? query.get("period") : "week";
   let data = null;
   let dashboardUnavailable = false;
@@ -381,9 +387,11 @@
   const screenAlertsDeferred = new Set();
   let screenAlertRenderKey = "";
   let toastTimer;
-  const isPrivate = function () { return !!(window.hourlyPrivacy && window.hourlyPrivacy.isHidden()); };
-  const hideNumbers = function () { return !window.hourlyPrivacy || window.hourlyPrivacy.isNumbersHidden(); };
-  const hideTime = function () { return !window.hourlyPrivacy || window.hourlyPrivacy.isTimeHidden(); };
+  // Revealing synthetic values must never reveal live pay or hours on another surface.
+  const demoPrivacy = { numbers: false, time: false };
+  const hideNumbers = function () { return mode === "demo" ? demoPrivacy.numbers : !window.hourlyPrivacy || window.hourlyPrivacy.isNumbersHidden(); };
+  const hideTime = function () { return mode === "demo" ? demoPrivacy.time : !window.hourlyPrivacy || window.hourlyPrivacy.isTimeHidden(); };
+  const isPrivate = function () { return hideNumbers() || hideTime(); };
   const MASKED = "***";
   const labels = { connected: "公司 VPN 已连接", disconnected: "公司 VPN 已断开", unknown: "连接状态未知", disabled: "尚未启用采集" };
   const money = function (value) { return value === null || value === undefined || !Number.isFinite(Number(value)) ? "—" : Number(value).toLocaleString(locale(), { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
@@ -415,24 +423,31 @@
     return Math.floor(mins / 60) + t(" 小时") + (mins % 60 ? " " + mins % 60 + t(" 分钟") : "");
   }
   function toast(message) {
+    if (mode === "demo") return;
     $("toast").textContent = message;
     $("toast").hidden = false;
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { $("toast").hidden = true; }, 3500);
   }
+  function clearDashboard() {
+    // Drop the source as well as hiding its output. Language changes, privacy
+    // events and resize callbacks must not redraw the previous mode.
+    $("dashboard-results").hidden = true;
+    data = null;
+    selectedDate = latestHeatmapDate = trendSelectedDate = trendPlot = null;
+    heatmapContext = trendContext = "";
+    trendDays = [];
+    $("day-detail").textContent = t("选择一个日期，查看当天的工时来源、收入与实际时薪。");
+    $("toast").hidden = true;
+  }
   function showAuthError() {
+    clearDashboard();
     authBlocked = true;
     $("error-banner").textContent = t("本机入口尚未授权或已经失效。请通过 start-hourly-rate.command 打开，或重新打开本机入口。");
     $("error-banner").hidden = false;
     $("date-range").textContent = t("等待本机入口授权");
     $("sync-now").disabled = true;
-    $("manual-pause").disabled = true;
-    updateTrackingControl();
-    $("export-json").disabled = true;
-    $("export-sqlite").disabled = true;
-    $("export-csv").disabled = true;
-    $("restore-json").disabled = true;
-    $("open-manual").disabled = true;
+    updateControls();
   }
   function updateControls() {
     const collector = data && data.collector || {};
@@ -444,12 +459,14 @@
     pauseButton.disabled = mode === "demo" || authBlocked || manualPauseBusy || manualPauseStateUnknown || dashboardUnavailable || !data || data.mode !== mode || (!tracking && !collector.manual_paused);
     pauseButton.title = mode === "demo" ? t("切换到本机记录后可暂停计时。") : (manualPauseStateUnknown || dashboardUnavailable) ? t("等待重新读取状态。") : collector.manual_paused ? (tracking ? t("恢复后仍按 VPN 状态和暂停规则计时。") : t("结束手动暂停；VPN 计时仍需在设置中开启。")) : !tracking ? t("请先在设置中启用 VPN 计时。") : t("暂停自动计时；VPN 连接状态仍会检测。");
     updateTrackingControl();
-    $("open-manual").disabled = mode === "demo" || authBlocked;
-    $("export-json").disabled = mode === "demo" || authBlocked;
-    $("export-sqlite").disabled = mode === "demo" || authBlocked;
-    $("export-csv").disabled = mode === "demo" || authBlocked;
-    $("restore-json").disabled = mode === "demo" || authBlocked;
-    $("open-settings").disabled = mode === "demo" || authBlocked || !data || data.mode !== mode;
+    const live = mode === "live" && !authBlocked && data?.mode === mode;
+    for (const id of ["open-manual", "export-json", "export-sqlite", "export-csv", "restore-json", "open-settings"]) {
+      $(id).disabled = !live;
+    }
+    document.querySelector(".logs-link").hidden = mode === "demo";
+    document.querySelector(".restore-details").hidden = mode === "demo";
+    const home = document.querySelector(".brand");
+    if (home.getAttribute("href") !== "#") home.setAttribute("href", mode === "demo" ? "/?demo=1" : "/");
     $("open-settings").title = mode === "demo" ? t("切换到本机记录后可查看和修改本机设置。") : "";
     $("open-manual").title = mode === "demo" ? t("切换到本机记录后可查看和修改工作历史。") : "";
     document.querySelectorAll("[data-mode]").forEach(function (button) {
@@ -463,7 +480,7 @@
     const params = new URLSearchParams();
     params.set("period", period);
     if (mode === "demo") params.set("demo", "1");
-    if (isPrivate() && !window.hourlyPrivacy.canPersist()) params.set("privacy", window.hourlyPrivacy.fallbackValue());
+    if (window.hourlyPrivacy?.isHidden() && !window.hourlyPrivacy.canPersist()) params.set("privacy", window.hourlyPrivacy.fallbackValue());
     history.replaceState(null, "", "?" + params.toString());
   }
   function updateTrackingControl() {
@@ -496,30 +513,46 @@
     const mood = trackingMood(collector, tracking, ready);
     donkey.dataset.mood = mood;
     donkey.dataset.active = mood === "work" ? "true" : "false";
-    appearance?.setMood(mood);
+    appearance?.setMood(mood, data?.summary?.pet_stage);
   }
   async function load() {
     const requestSequence = ++loadSequence;
     updateControls();
     try {
       const response = await fetch("/api/dashboard?period=" + encodeURIComponent(period) + "&demo=" + (mode === "demo" ? "1" : "0"), { cache: "no-store", credentials: "same-origin", headers: authHeaders() });
+      if (requestSequence !== loadSequence) return false;
       if (response.status === 401 || response.status === 403) { showAuthError(); return false; }
       if (!response.ok) throw new Error(t("暂时无法读取本机记录。请确认本机服务仍在运行。"));
       const received = await response.json();
       if (requestSequence !== loadSequence) return false;
+      if (received?.mode !== mode) throw new Error("Unexpected dashboard mode");
+      $("service-notice").hidden = Boolean(window.hourlyOfflineAppearance ||
+        (received.service?.revision === 1 && received.service.version === window.hourlyClientVersion));
+      // Older demo responses may contain real settings and collector details.
+      if (mode === "demo" && !$("service-notice").hidden) {
+        clearDashboard();
+        dashboardUnavailable = true;
+        $("error-banner").hidden = true;
+        updateControls();
+        return false;
+      }
       data = received;
       authBlocked = false;
       manualPauseStateUnknown = false;
       dashboardUnavailable = false;
       $("error-banner").hidden = true;
       updateControls();
+      // The heatmap measures its container synchronously. If rendering fails,
+      // the catch block conceals partial output before the browser can paint.
+      $("dashboard-results").hidden = false;
       render();
       await rememberBrowser(received.csrf_token);
       return true;
     } catch (error) {
       if (requestSequence !== loadSequence) return false;
+      clearDashboard();
       dashboardUnavailable = true;
-      $("error-banner").textContent = t(error.message) || t("读取失败，请稍后重试。");
+      $("error-banner").textContent = t("暂时无法读取本机记录。请确认本机服务仍在运行。");
       $("error-banner").hidden = false;
       updateControls();
       return false;
@@ -696,7 +729,7 @@
     renderHeatmap(heatmapDays());
     renderTimeline(s.timeline || []);
     renderCollector();
-    if (isPrivate()) document.documentElement.dataset.privacyReady = "true";
+    document.documentElement.dataset.privacyReady = "true";
   }
   function level(hours) {
     return window.HourlyHistoryCalendar.level(hours);
@@ -1013,7 +1046,7 @@
     });
   }
   function renderCollector() {
-    const c = data.collector || {};
+    const c = mode === "demo" ? { state: "disabled", message: "演示模式" } : data.collector || {};
     $("collector-state").textContent = t(labels[c.state] || "连接状态未知");
     $("collector-dot").className = "status-dot " + (c.state === "connected" ? "connected" : c.state === "unknown" ? "unknown" : "muted");
     $("collector-message").textContent = t(c.message || "采集状态暂不可用。");
@@ -1027,7 +1060,7 @@
     }
     $("last-sync").textContent = hideTime() ? MASKED : formatTime(c.last_synced_at, true);
     $("pending-count").textContent = hideTime() ? MASKED : number(c.pending_count || 0, 0) + t(" 条");
-    $("storage-path").textContent = data.privacy && data.privacy.storage_path || t("本机数据目录");
+    $("storage-path").textContent = mode === "demo" ? t("演示模式") : data.privacy && data.privacy.storage_path || t("本机数据目录");
     $("sync-now").disabled = mode === "demo";
     $("sync-now").title = mode === "demo" ? t("演示记录无需同步；切换到本机记录可同步真实数据。") : "";
     renderPowerStatus();
@@ -1188,7 +1221,7 @@
   $("form-error").before(settingsStatus);
   function openSettings() {
     if (authBlocked) { showAuthError(); return; }
-    if (mode === "demo") { toast(t("请切换到本机记录后修改设置。")); return; }
+    if (mode === "demo") return;
     if (!data || data.mode !== mode) { toast(t("本机数据尚未加载，请稍后重试。")); return; }
     updateBrowserAuthStatus();
     const form = $("settings-form"); const settings = data.settings;
@@ -1569,7 +1602,7 @@
   else window.addEventListener("resize", updateHeatmapOverflow);
   $("sync-now").addEventListener("click", async function () {
     $("sync-now").disabled = true;
-    try { await post("/api/sync", {}); toast(t("记录已同步到本机仪表盘")); await load(); }
+    try { await post("/api/sync", {}); if (mode === "demo") return; toast(t("记录已同步到本机仪表盘")); await load(); }
     catch (error) { toast(t(error.message) || t("同步失败")); }
     finally { $("sync-now").disabled = mode === "demo"; }
   });
@@ -1580,13 +1613,15 @@
     updateControls();
     try {
       const result = await post("/api/manual-pause", { paused: paused });
-      if (data.collector && typeof result.paused === "boolean") {
+      if (mode === "demo") return;
+      if (data?.collector && typeof result.paused === "boolean") {
         data.collector.manual_paused = result.paused;
         renderCollector();
       }
       await load();
       toast(paused ? t("自动计时已暂停") : t("已恢复检测，仍按 VPN 状态和暂停规则计时"));
     } catch (error) {
+      if (mode === "demo") return;
       manualPauseStateUnknown = true;
       updateControls();
       const synchronized = await load();
@@ -1596,21 +1631,25 @@
   });
   async function exportData(format) {
     if (authBlocked || mode === "demo") return;
+    const sequence = modeSequence;
     const button = $("export-" + format); button.disabled = true;
     try {
       const response = await fetch("/api/export?format=" + format, { credentials: "same-origin", cache: "no-store", headers: authHeaders() });
+      if (sequence !== modeSequence || authBlocked) return;
       if (response.status === 401 || response.status === 403) { showAuthError(); throw new Error(t("本机入口已失效，请重新打开。")); }
       if (!response.ok) {
         let result; try { result = await response.json(); } catch (_) { result = {}; }
         throw new Error(t(result.error) || t("导出失败，请稍后重试。"));
       }
-      const blob = await response.blob(), url = URL.createObjectURL(blob), link = document.createElement("a");
+      const blob = await response.blob();
+      if (sequence !== modeSequence || authBlocked) return;
+      const url = URL.createObjectURL(blob), link = document.createElement("a");
       link.href = url; link.download = "work-time-" + new Date().toISOString().slice(0, 10) + "." + format;
       document.body.append(link); link.click(); link.remove();
       setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
       toast(t("导出已开始"));
-    } catch (error) { toast(t(error.message) || t("导出失败")); }
-    finally { button.disabled = mode === "demo" || authBlocked; }
+    } catch (error) { if (sequence === modeSequence) toast(t(error.message) || t("导出失败")); }
+    finally { if (sequence === modeSequence) button.disabled = authBlocked; }
   }
   $("export-json").addEventListener("click", function () { exportData("json"); });
   $("export-csv").addEventListener("click", function () { exportData("csv"); });
@@ -1628,6 +1667,7 @@
   });
   $("restore-json").addEventListener("click", async function () {
     if (authBlocked || mode === "demo") return;
+    const sequence = modeSequence;
     const button = $("restore-json"), file = $("restore-file").files[0], status = $("restore-status");
     if (!file) { status.textContent = t("请先选择备份文件。"); return; }
     if (file.size > 2 * 1024 * 1024 * 1024) { status.textContent = t("SQLite 备份不能超过 2 GiB。"); return; }
@@ -1643,9 +1683,10 @@
         if (!backup || backup.format !== "hourly-rate-backup" || backup.version !== 1) throw new Error(t("这不是支持的本应用备份。"));
         body = '{"backup":' + contents + '}'; path = "/api/restore"; contentType = "application/json";
       }
-      if (!window.confirm(t("恢复将替换本机的全部工作记录和设置。系统会先保存当前数据的回滚备份，恢复后采集将暂停。确认继续？"))) return;
+      if (sequence !== modeSequence || authBlocked || !window.confirm(t("恢复将替换本机的全部工作记录和设置。系统会先保存当前数据的回滚备份，恢复后采集将暂停。确认继续？"))) return;
       status.textContent = t("正在验证和恢复，请保持页面打开…");
       const csrf = await currentCsrf();
+      if (sequence !== modeSequence || authBlocked) { status.textContent = ""; return; }
       const response = await fetch(path, { method: "POST", credentials: "same-origin", headers: authHeaders({ "Content-Type": contentType, "X-CSRF-Token": csrf }), body: body });
       if (response.status === 401 || response.status === 403) { throw new Error(t("连接状态已变化，恢复结果未确认。请检查本机记录后再试。")); }
       let result;
@@ -1653,6 +1694,7 @@
       if (!response.ok) throw new Error(t(result.error) || t("恢复失败，请检查备份文件。"));
       status.textContent = t("恢复完成，采集已暂停。恢复前的备份：") + result.rollback_path;
       $("restore-file").value = "";
+      if (mode === "demo") return;
       await load();
       toast(t("备份已恢复，采集已暂停"));
     } catch (error) { status.textContent = t(error.message) || t("恢复失败，请稍后重试。"); }
@@ -1661,9 +1703,9 @@
   function updatePrivacyControls() {
     const numbersHidden = hideNumbers(), timeHidden = hideTime();
     const toggle = $("privacy-toggle"), timeToggle = $("privacy-time-toggle");
-    toggle.disabled = !displayAvailable || (displayPending > 0 && hideNumbers());
-    timeToggle.disabled = !displayAvailable || (displayPending > 0 && hideTime());
-    toggle.title = timeToggle.title = t("显示或隐藏会同步到所有已连接界面。");
+    toggle.disabled = mode !== "demo" && (!displayAvailable || (displayPending > 0 && numbersHidden));
+    timeToggle.disabled = mode !== "demo" && (!displayAvailable || (displayPending > 0 && timeHidden));
+    toggle.title = timeToggle.title = mode === "demo" ? t("此开关只影响演示预览。") : t("显示或隐藏会同步到所有已连接界面。");
     $("privacy-reveal-settings").disabled = $("privacy-reveal-time-settings").disabled = !displayAvailable || displayPending > 0;
     toggle.textContent = numbersHidden ? t("显示数字") : t("隐藏数字");
     toggle.setAttribute("aria-pressed", String(numbersHidden));
@@ -1679,13 +1721,21 @@
       group.querySelectorAll("input,select,button").forEach(function (field) { field.disabled = timeHidden; });
     });
     const logs = document.querySelector(".logs-link");
-    if (logs && logs.getAttribute("aria-disabled") !== "true") logs.setAttribute("href", isPrivate() && !window.hourlyPrivacy.canPersist() ? "/logs.html?privacy=" + window.hourlyPrivacy.fallbackValue() : "/logs.html");
+    if (logs && logs.getAttribute("aria-disabled") !== "true") logs.setAttribute("href", window.hourlyPrivacy?.isHidden() && !window.hourlyPrivacy.canPersist() ? "/logs.html?privacy=" + window.hourlyPrivacy.fallbackValue() : "/logs.html");
     $("trend-help").textContent = hideTime()
       ? t("实心点表示已记录工时；外圈表示另有未知时段，空心点和虚线表示完全未知。")
       : t("实心点表示已记录工时；外圈表示另有未知时段，空心点和虚线表示完全未知。时薪无可计算工时时留空。");
   }
-  $("privacy-toggle").addEventListener("click", function () { window.hourlyPrivacy.setNumbersHidden(!hideNumbers()); });
-  $("privacy-time-toggle").addEventListener("click", function () { window.hourlyPrivacy.setTimeHidden(!hideTime()); });
+  function togglePrivacy(key) {
+    if (mode === "demo") {
+      demoPrivacy[key] = !demoPrivacy[key];
+      updatePrivacyControls();
+      if (data) render();
+    } else if (key === "numbers") window.hourlyPrivacy.setNumbersHidden(!hideNumbers());
+    else window.hourlyPrivacy.setTimeHidden(!hideTime());
+  }
+  $("privacy-toggle").addEventListener("click", function () { togglePrivacy("numbers"); });
+  $("privacy-time-toggle").addEventListener("click", function () { togglePrivacy("time"); });
   $("privacy-reveal-settings").addEventListener("click", function () { window.hourlyPrivacy.setNumbersHidden(false); });
   $("privacy-reveal-time-settings").addEventListener("click", function () { window.hourlyPrivacy.setTimeHidden(false); });
   window.addEventListener("hourly:privacy-change", function () {
@@ -1712,7 +1762,17 @@
     if (authBlocked) showAuthError();
   });
   updatePrivacyControls();
-  document.querySelectorAll("[data-mode]").forEach(function (button) { button.addEventListener("click", function () { if (mode === button.dataset.mode) return; mode = button.dataset.mode; selectedDate = null; $("day-detail").textContent = t("选择一个日期，查看当天的工时来源、收入与实际时薪。"); load(); }); });
+  document.querySelectorAll("[data-mode]").forEach(function (button) {
+    button.addEventListener("click", function () {
+      if (mode === button.dataset.mode && !dashboardUnavailable && !authBlocked) return;
+      ++modeSequence;
+      clearDashboard();
+      mode = button.dataset.mode;
+      $("error-banner").hidden = true;
+      updatePrivacyControls();
+      load();
+    });
+  });
   document.querySelectorAll("[data-period]").forEach(function (button) { button.addEventListener("click", function () { if (period === button.dataset.period) return; period = button.dataset.period; load(); }); });
   window.addEventListener("hourly:manual-change", function () { load(); });
   refreshDisplayPreferences();

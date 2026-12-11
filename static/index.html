@@ -45,6 +45,9 @@
         </div>
       </section>
 
+      <div class="notice" id="service-notice" role="status" hidden>
+        <span data-i18n-zh="页面与后台版本不匹配，演示预览已停用。请保存编辑，从新版 Mac 菜单栏切换后台，或用原启动参数加 --restart-if-incompatible 重新启动，再刷新页面。" data-i18n-en="Version mismatch. Demo preview is unavailable. Save edits, switch services from the updated Mac menu bar or relaunch with your usual options plus --restart-if-incompatible, then reload.">页面与后台版本不匹配，演示预览已停用。请保存编辑，从新版 Mac 菜单栏切换后台，或用原启动参数加 --restart-if-incompatible 重新启动，再刷新页面。</span>
+      </div>
       <section class="tracking-control" aria-labelledby="tracking-control-title">
         <div class="tracking-control-copy">
           <span class="tracking-control-kicker">计时控制</span>
@@ -120,8 +123,9 @@
         <button class="tracking-action" id="manual-pause" type="button" disabled><span id="manual-pause-icon" class="tracking-action-icon" aria-hidden="true">Ⅱ</span><span id="manual-pause-label">暂停计时</span></button>
       </section>
 
-      <div id="notice" class="notice" role="status" hidden></div>
       <div id="error-banner" class="error-banner" role="alert" hidden></div>
+      <div id="dashboard-results" hidden>
+      <div id="notice" class="notice" role="status" hidden></div>
       <section id="screen-alert-panel" class="panel screen-alert-panel" aria-labelledby="screen-alert-title" hidden>
         <div class="panel-heading"><div><p class="section-kicker">A MOMENT TO CHECK</p><h2 id="screen-alert-title">有些时段想请你确认</h2></div></div>
         <p class="screen-alert-help">这些时段在生成提醒时，屏幕长时间休眠且 VPN 自动计时。修改规则或手动修正后，当前结果可能不同，请在工作历史中核对；系统不会自动扣除工时。</p>
@@ -235,6 +239,7 @@
           <details class="storage-details"><summary>查看保存位置与计算口径</summary><p id="storage-path"></p><p data-i18n-zh="理论时薪 = 当前生效年薪 ÷ 本年付薪日数 ÷ 每日标准工时。付薪日包含工作日和带薪假日；每日标准工时默认 8 小时。" data-i18n-en="Theoretical rate = current annual salary ÷ paid days this year ÷ standard hours per day. Paid days include workdays and paid holidays; standard hours default to eight.">理论时薪 = 当前生效年薪 ÷ 本年付薪日数 ÷ 每日标准工时。付薪日包含工作日和带薪假日；每日标准工时默认 8 小时。</p><p data-i18n-zh="实际时薪 = 所选时段收入 ÷（实际工作小时 + 带薪假日折算小时）。工作占用只显示实际工时；非付薪日工作只增加工时，不增加固定收入。" data-i18n-en="Effective rate = period income ÷ (actual work hours + credited paid-leave hours). Work time shows actual hours only; work on unpaid days adds hours but no fixed income.">实际时薪 = 所选时段收入 ÷（实际工作小时 + 带薪假日折算小时）。工作占用只显示实际工时；非付薪日工作只增加工时，不增加固定收入。</p><p data-i18n-zh="薪资按生效日期计算。修改工作日历会重新计算历史，原始工时记录不会改变。" data-i18n-en="Salary follows its effective date. Changing the work calendar recalculates history without changing raw work records.">薪资按生效日期计算。修改工作日历会重新计算历史，原始工时记录不会改变。</p><p>手动记录会注明来源。每日总时长替代过去一天的汇总工时；补充时段与 VPN 记录合并，修正时段替代所选范围的统计。修正今天时，截止时间之后的记录按实际状态保留。原始 VPN 记录保留，撤销修正可恢复。</p></details>
         </aside>
       </div>
+      </div>
       <footer class="page-footer"><span>时间有边界，数据也有。</span><span>LOCAL FIRST <span class="footer-dot">·</span> MVP 01</span></footer>
     </main>
   </div>
@@ -256,8 +261,13 @@
         <button type="button" data-pet-pose="work" aria-pressed="true"><span data-i18n-zh="工作" data-i18n-en="Work">工作</span></button>
         <button type="button" data-pet-pose="rest" aria-pressed="false"><span data-i18n-zh="休息" data-i18n-en="Rest">休息</span></button>
         <button type="button" data-pet-pose="sleep" aria-pressed="false"><span data-i18n-zh="睡觉" data-i18n-en="Sleep">睡觉</span></button>
+        <button type="button" data-pet-pose="pack" aria-pressed="false"><span data-i18n-zh="收工" data-i18n-en="Pack up">收工</span></button>
         <button type="button" data-pet-pose="docked" aria-pressed="false"><span data-i18n-zh="靠边" data-i18n-en="Docked">靠边</span></button>
         <button type="button" id="appearance-next-action" hidden><span data-i18n-zh="下个动作 →" data-i18n-en="Next action →">下个动作 →</span></button>
+        <span class="stage-note" hidden id="stage-note" data-i18n-zh="计时中，达到每日标准工时、再工作 2 小时和 4 小时后依次出现" data-i18n-en="While tracking, these appear at your daily target, 2 hours over and 4 hours over.">计时中，达到每日标准工时、再工作 2 小时和 4 小时后依次出现</span>
+        <button type="button" data-pet-pose="ready" aria-pressed="false" hidden><span data-i18n-zh="准备收工" data-i18n-en="Ready to go">准备收工</span></button>
+        <button type="button" data-pet-pose="tired" aria-pressed="false" hidden><span data-i18n-zh="电量不足" data-i18n-en="Low battery">电量不足</span></button>
+        <button type="button" data-pet-pose="spent" aria-pressed="false" hidden><span data-i18n-zh="累趴了" data-i18n-en="Wiped out">累趴了</span></button>
       </fieldset>
       <div class="appearance-options">
         <label class="field-label"><span data-i18n-zh="主题" data-i18n-en="Theme">主题</span><select id="appearance-theme"></select></label>
@@ -273,6 +283,11 @@
           <label class="field-label"><span data-i18n-zh="界面配色" data-i18n-en="Palette">界面配色</span><select id="appearance-palette"></select></label>
           <label class="field-label"><span data-i18n-zh="桌宠" data-i18n-en="Desktop pet">桌宠</span><select id="appearance-pet"></select></label>
         </div>
+      </details>
+      <details class="appearance-advanced" id="appearance-library" hidden>
+        <summary><span data-i18n-zh="管理已导入的主题包" data-i18n-en="Manage imported packs">管理已导入的主题包</span> <span id="appearance-library-count"></span></summary>
+        <ul id="appearance-pack-list"></ul>
+        <p class="field-hint" id="appearance-in-use" data-i18n-zh="如需移除使用中的主题包，请先换用其他配色和桌宠并应用。" data-i18n-en="To remove a pack in use, switch to a different palette and pet and choose Apply." hidden>如需移除使用中的主题包，请先换用其他配色和桌宠并应用。</p>
       </details>
       <p class="field-hint" id="appearance-credit" hidden></p>
       <p class="form-error" id="appearance-error" role="alert" hidden></p>

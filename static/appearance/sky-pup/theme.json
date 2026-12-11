@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "name": "Blue Sky Pup",
+  "name_zh": "晴空小狗",
+  "author": "Donkey Hours",
+  "license": "MIT",
+  "palette": {
+    "light": {
+      "background": "#edf5fd",
+      "surface": "#fbfcff",
+      "text": "#203654",
+      "accent": "#245ca3",
+      "hours": "#2362b0",
+      "rate": "#af5236",
+      "heatmap": [
+        "#ddeaf9",
+        "#b3d4f5",
+        "#7bb7f1",
+        "#4889d0",
+        "#245da7"
+      ]
+    },
+    "dark": {
+      "background": "#14243c",
+      "surface": "#203450",
+      "text": "#e7f2ff",
+      "accent": "#91c9ff",
+      "hours": "#80c4ff",
+      "rate": "#ffb688",
+      "heatmap": [
+        "#2e4663",
+        "#385f88",
+        "#457eb2",
+        "#65abe6",
+        "#a1d9ff"
+      ]
+    }
+  },
+  "pet": {
+    "idle": "idle.png",
+    "work": "work.gif",
+    "ready": "ready.gif",
+    "tired": "tired.gif",
+    "spent": "spent.gif",
+    "rest": "rest.gif",
+    "sleep": "sleep.gif",
+    "pack": "pack.png",
+    "docked": "docked.png"
+  },
+  "variants": {
+    "work": [
+      "inbox.gif",
+      "clock.gif"
+    ],
+    "rest": [
+      "music.gif",
+      "sip.gif"
+    ]
+  }
+}

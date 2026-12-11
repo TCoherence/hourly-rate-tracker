@@ -27,6 +27,7 @@ class FloatingButtonIntegrationTest(unittest.TestCase):
                 self.assertEqual(source.count(old), 1, old)
                 return source.replace(old, new)
             pet = replace_once(pet, 'private struct FloatingPetView: View', 'struct FloatingPetView: View')
+            pet = replace_once(pet, 'private var expandedDetails: some View', 'var expandedDetails: some View')
             pet = replace_once(pet, '@Published fileprivate var detailsOpen', '@Published var detailsOpen')
             delegate = replace_once(delegate, 'private let model = FloatingPetModel()', 'let model = FloatingPetModel()')
             delegate = replace_once(delegate, 'private var client: ServiceBridge?', 'var client: ServiceBridge?')
@@ -57,6 +58,12 @@ class FloatingButtonIntegrationTest(unittest.TestCase):
             app.collector.sample()
             app.collector.sync()
             before = app.store.export_snapshot()
+            # Simulate a reached milestone independently of the time of day.
+            dashboard = app.dashboard
+            def after_target(period, demo=False):
+                data = dashboard(period, demo)
+                return {**data, 'summary': {**data['summary'], 'pet_stage': 'ready'}}
+            app.dashboard = after_target
             server = LocalServer(('127.0.0.1', 0), handler_for(app))
             thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': .01}, daemon=True)
             thread.start()

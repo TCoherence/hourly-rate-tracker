@@ -59,7 +59,7 @@ enum ServiceLauncher {
         throw LaunchError.pythonMissing
     }
 
-    static func start() throws -> URL {
+    static func start(restartIfIncompatible: Bool = false) throws -> URL {
         guard let resources = Bundle.main.resourceURL else { throw LaunchError.backendMissing }
         let backend = resources.appendingPathComponent("backend", isDirectory: true)
         guard FileManager.default.isReadableFile(atPath: backend.appendingPathComponent("launcher.py").path) else {
@@ -69,6 +69,7 @@ enum ServiceLauncher {
         let env = ProcessInfo.processInfo.environment
         let override = env["HOURLY_RATE_DATA_DIR"]?.trimmingCharacters(in: .whitespacesAndNewlines)
         var arguments = [backend.appendingPathComponent("launcher.py").path, "--no-browser"]
+        if restartIfIncompatible { arguments.append("--restart-if-incompatible") }
         if let portText = env["HOURLY_RATE_PORT"], !portText.isEmpty {
             guard let port = Int(portText), (0...65535).contains(port) else { throw LaunchError.startFailed }
             arguments += ["--port", String(port)]

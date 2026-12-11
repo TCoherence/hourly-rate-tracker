@@ -197,6 +197,25 @@ class UnknownCorrectionTests(unittest.TestCase):
                     target.close()
             backup.unlink()
 
+    def test_legacy_confirmation_on_a_missing_clock_time_stays_readable_and_undoable(self):
+        day = "2026-03-08"
+        original = [{"id": "a"*32, "start": "02:30", "end": "03:30", "state": "work"},
+                    {"id": "b"*32, "start": "10:00", "end": "11:00", "state": "work"}]
+        self.app.store.set_unknown_corrections(day, original)
+        with patch("time.time", return_value=self.now):
+            payload = json.loads(serialize_backup(self.app.store.export_snapshot(), self.now))
+            self.app.store.restore_snapshot(validate_backup(payload))
+        detail = self.snapshot(day)
+        self.assertEqual(detail["unknown_corrections"], original)
+        self.assertEqual(detail["unresolved_unknown_ids"], ["a"*32])
+        self.assertFalse(detail["unknown_correction_available"])
+        self.assertEqual(self.app.store.manual_entries()[0]["unknown_corrections"], original)
+        self.assertEqual([part["start"][11:16] for part in detail["segments"]
+                          if part["source"] == "unknown_correction"], ["10:00"])
+        updated = self.remove(detail, "a"*32, day)
+        self.assertTrue(updated["unknown_correction_available"])
+        self.assertEqual(updated["unknown_corrections"], original[1:])
+
     def test_note_only_container_can_be_backed_up_after_last_resolution_is_removed(self):
         result = self.add('09:00', '10:00')
         entry = self.app.store.manual_entries()[0]

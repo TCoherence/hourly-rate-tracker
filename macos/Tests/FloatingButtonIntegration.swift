@@ -21,7 +21,9 @@ import SwiftUI
             }
             for child in mirror.children { walk(child.value, depth: depth + 1) }
         }
-        walk(view.body, depth: 0)
+        // Start at the controls so outer layout modifiers cannot push the
+        // button beyond the traversal limit. Window tests exercise the layout.
+        walk(view.expandedDetails, depth: 0)
         guard matches.count == 1 else { throw Failure.missingButton }
         // Execute the action stored in the actual SwiftUI Button, rather than
         // calling ServiceBridge.setPaused directly. This is not a mouse click.
@@ -48,18 +50,18 @@ import SwiftUI
             model.onTogglePause = { [weak delegate] in delegate?.togglePause() }
             model.detailsOpen = true
             let view = FloatingPetView(model: model, onExpand: { _ in }, onDrag: { _ in }, onDragEnd: {})
-            guard model.status == .recording else { throw Failure.invalidState }
-            try pressButton(PetPrimaryAction.pause.title, in: view)
+            guard model.status == .recording, model.workStage == "ready" else { throw Failure.invalidState }
+            try pressButton(PetPrimaryAction.pause.compactTitle, in: view)
             try await waitFor(.paused, model: model)
             let paused = try await bridge.dashboard()
-            guard paused.collector.manualPaused else { throw Failure.invalidState }
-            try pressButton(PetPrimaryAction.resume.title, in: view)
+            guard paused.collector.manualPaused, model.workStage == nil else { throw Failure.invalidState }
+            try pressButton(PetPrimaryAction.resume.compactTitle, in: view)
             try await waitFor(.recording, model: model)
             let resumed = try await bridge.dashboard()
-            guard !resumed.collector.manualPaused else { throw Failure.invalidState }
+            guard !resumed.collector.manualPaused, model.workStage == "ready" else { throw Failure.invalidState }
             print("FLOATING_BUTTON_OK")
         } catch {
-            fputs("Isolated floating button check failed\n", stderr)
+            fputs("Isolated floating button check failed: \(error)\n", stderr)
             exit(1)
         }
     }

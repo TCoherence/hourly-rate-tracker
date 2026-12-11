@@ -37,6 +37,26 @@ def observations(start, end, state="connected", step=30):
 
 
 class CoreTests(unittest.TestCase):
+    def test_workday_pet_follows_today_and_configured_fractional_hours(self):
+        settings = {**SETTINGS, "theoretical_daily_hours": 7.5}
+        start = stamp("2026-11-12T09:00")
+        yesterday = observations("2026-11-11T09:00", "2026-11-11T22:00")
+        for minutes, stage in [(449, None), (450, "ready"), (569, "ready"),
+                               (570, "tired"), (689, "tired"), (690, "spent")]:
+            end = start + minutes * 60
+            rows = yesterday + observations(start, end)
+            for period in ("today", "month"):
+                with self.subTest(minutes=minutes, period=period):
+                    self.assertEqual(summarize(rows, settings, period, end)["pet_stage"], stage)
+        self.assertIsNone(summarize(rows, settings, "month", stamp("2026-11-13T00:00"))["pet_stage"])
+
+    def test_holiday_credit_does_not_advance_the_pet(self):
+        settings = {**SETTINGS, "holiday_calendar": "us_federal"}
+        rows = observations("2026-11-26T09:00", "2026-11-26T10:00")
+        summary = summarize(rows, settings, "today", stamp("2026-11-26T10:00"))
+        self.assertEqual(summary["work_hours"], 1)
+        self.assertIsNone(summary["pet_stage"])
+
     def test_year_counts_fixed_pay_for_unknown_and_observed_workdays(self):
         rows = observations("2026-11-09T09:00", "2026-11-09T17:00")
         result = summarize(rows, SETTINGS, "year", stamp("2026-11-09T18:00"))

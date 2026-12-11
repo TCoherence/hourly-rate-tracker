@@ -71,12 +71,15 @@ struct ServiceBridgeSmoke {
 
     static func checkWorkBaseline() throws {
         typealias Summary = ServiceBridge.Dashboard.Summary
-        let recorded = Summary(actualRate: 80, theoreticalRate: 100, workHours: 9.4, deltaPercent: nil, periodDays: nil)
+        let recorded = Summary(actualRate: 80, theoreticalRate: 100, workHours: 9.4, deltaPercent: nil, periodDays: nil, petStage: "ready")
         guard let comparison = recorded.workChange(from: 8), abs(comparison - 17.5) < 1e-8,
               recorded.workChange(from: 9.4) == 0, recorded.workChange(from: 0) == nil,
               let rateChange = recorded.rateChange, abs(rateChange + 20) < 1e-8 else { throw TestError.failed }
         let paused = Summary.Day(status: "unknown", workTimeStatus: "paused")
-        let confirmedZero = Summary(actualRate: nil, theoreticalRate: 100, workHours: 0, deltaPercent: nil, periodDays: [paused])
+        let confirmedZero = Summary(actualRate: nil, theoreticalRate: 100, workHours: 0, deltaPercent: nil, periodDays: [paused], petStage: nil)
+        let info = ServiceBridge.Dashboard.Service(version: "1.2.3", revision: 1)
+        precondition(info.matches("1.2.3") && !info.matches("1.2.4"))
+        precondition(!ServiceBridge.Dashboard.Service(version: "1.2.3", revision: 0).matches("1.2.3"))
         guard confirmedZero.workChange(from: 8) == -100 else { throw TestError.failed }
     }
 

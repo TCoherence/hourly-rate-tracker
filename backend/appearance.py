@@ -23,7 +23,8 @@ MAX_ZIP_BYTES = 12 * 1024 * 1024
 MAX_IMAGE_BYTES = 3 * 1024 * 1024
 MAX_PACKS = 32
 MODES = ("system", "light", "dark")
-POSES = ("idle", "work", "rest", "sleep", "pack", "docked")
+DONKEY_STAGES = {key: f"{key}.gif" for key in ("ready", "tired", "spent")}
+POSES = ("idle", "work", "rest", "sleep", "pack", "docked", *DONKEY_STAGES)
 VARIANT_POSES = {"work", "rest"}
 MAX_VARIANTS = 3
 COLOR_KEYS = ("background", "surface", "text", "accent", "hours", "rate")
@@ -36,6 +37,9 @@ CAT_DIR = ASSET_DIR / "cat"
 BUILTIN_PACKS = {
     "cat": ("sea-glass", {"name": "Sea Glass", "name_zh": "海盐玻璃"}, {"name": "Office Cat", "name_zh": "办公室猫"}),
     "rain-cafe": ("rain-cafe", {"name": "Rainy Café", "name_zh": "雨天咖啡馆"}, {"name": "Raincoat Donkey", "name_zh": "雨衣小驴"}),
+    "jungle-monkey": ("jungle-monkey", {"name": "Jungle Monkey", "name_zh": "丛林吗喽"}, {"name": "Monkey", "name_zh": "吗喽"}),
+    "sky-pup": ("sky-pup", {"name": "Blue Sky Pup", "name_zh": "晴空小狗"}, {"name": "Puppy", "name_zh": "小狗"}),
+    "aurora-penguin": ("aurora-penguin", {"name": "Aurora Penguin", "name_zh": "极光企鹅"}, {"name": "Penguin", "name_zh": "企鹅"}),
 }
 
 
@@ -333,7 +337,8 @@ class Appearance:
 
     def _options(self):
         palettes = {"original": {"name": "Original", "name_zh": "原版暖色"}}
-        pets = {"donkey": {"name": "Donkey", "name_zh": "小驴"}}
+        pets = {"donkey": self._pet("donkey", {"name": "Donkey", "name_zh": "小驴"},
+                                    {"pet": DONKEY_STAGES})}
         for ident, manifest in self.builtins.items():
             palette, palette_name, pet_name = BUILTIN_PACKS[ident]
             if "palette" in manifest:
@@ -355,7 +360,7 @@ class Appearance:
             result = {"epoch": self.epoch, "revision": self.revision, "selection": selection,
                       "palette": palettes[selection["palette"]], "pet": pets[selection["pet"]]}
             if catalog:
-                result.update(palettes=palettes, pets=pets)
+                result.update(palettes=palettes, pets=pets, imported_packs=list(self.packs))
             return result
 
     def select(self, patch):
@@ -376,32 +381,87 @@ class Appearance:
                 self.revision += 1
             return self.snapshot(catalog=True)
 
+    def _matching_pack(self, manifest, images):
+        # Compare the unpacked content, including old packs whose directory
+        # names were derived from ZIP metadata. Keep their saved IDs intact.
+        # If an older library already has duplicates, prefer the one in use.
+        candidates = dict.fromkeys((self.selection["pet"], self.selection["palette"], *self.packs))
+        for ident in candidates:
+            saved = self.packs.get(ident)
+            if saved != manifest:
+                continue
+            try:
+                if all(self.asset(ident, name) == data for name, data in images.items()):
+                    return ident
+            except (OSError, PackError):
+                continue
+        return None
+
     def import_zip(self, raw):
-        ident = hashlib.sha256(raw).hexdigest()
         manifest, images = _unpack(raw)
         with self.lock:
-            if ident not in self.packs:
-                if len(self.packs) >= MAX_PACKS:
-                    raise PackError("limit")
-                self.root.mkdir(mode=0o700, exist_ok=True)
-                if not self._private_root():
-                    raise OSError("unsafe appearance directory")
-                temporary = Path(tempfile.mkdtemp(prefix=".import-", dir=self.root))
-                try:
-                    for name, data in images.items():
-                        fd = os.open(temporary / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-                        with os.fdopen(fd, "wb") as stream:
-                            stream.write(data)
-                    write_private_json(temporary / "theme.json", manifest)
-                    os.rename(temporary, self.root / ident)
-                finally:
-                    if temporary.exists():
-                        shutil.rmtree(temporary)
-                self.packs[ident] = manifest
-                self.revision += 1
+            existing = self._matching_pack(manifest, images)
+            if existing is not None:
+                return self.snapshot(catalog=True) | {"imported": existing, "duplicate": True}
+            if len(self.packs) >= MAX_PACKS:
+                raise PackError("limit")
+            ident = hashlib.sha256(raw).hexdigest()
+            self.root.mkdir(mode=0o700, exist_ok=True)
+            if not self._private_root():
+                raise OSError("unsafe appearance directory")
+            temporary = Path(tempfile.mkdtemp(prefix=".import-", dir=self.root))
+            try:
+                for name, data in images.items():
+                    fd = os.open(temporary / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                    with os.fdopen(fd, "wb") as stream:
+                        stream.write(data)
+                write_private_json(temporary / "theme.json", manifest)
+                os.rename(temporary, self.root / ident)
+            finally:
+                if temporary.exists():
+                    shutil.rmtree(temporary)
+            self.packs[ident] = manifest
+            self.revision += 1
             return self.snapshot(catalog=True) | {"imported": ident}
 
+    def remove_pack(self, request):
+        with self.lock:
+            ident = request.get("id")
+            if (set(request) != {"id", "epoch", "revision"} or not isinstance(ident, str)
+                    or not PACK_ID.fullmatch(ident) or ident not in self.packs):
+                raise PackError("selection")
+            if ident in (self.selection["palette"], self.selection["pet"]):
+                raise PackError("in_use")
+            if (request["epoch"] != self.epoch or type(request["revision"]) is not int
+                    or request["revision"] != self.revision):
+                raise PackError("stale")
+            folder = self.root / ident
+            if not self._private_root():
+                raise PackError("invalid_file")
+            info = folder.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+                raise PackError("invalid_file")
+            try:
+                saved = _json_bytes(_read_private(folder / "theme.json", 8192))
+            except (ValueError, RecursionError) as error:
+                raise PackError("invalid_file") from error
+            if saved != self.packs[ident]:
+                raise PackError("invalid_file")
+            expected = _artwork_names(self.packs[ident]) | {"theme.json"}
+            if any(p.name not in expected or p.is_symlink() or not p.is_file() for p in folder.iterdir()):
+                raise PackError("invalid_file")
+            # The rename is the commit point. Failed or interrupted cleanup
+            # cannot expose a half-deleted theme on the next startup.
+            removed = self.root / (".removed-" + uuid.uuid4().hex)
+            os.rename(folder, removed)
+            del self.packs[ident]
+            self.revision += 1
+            shutil.rmtree(removed, ignore_errors=True)
+            return self.snapshot(catalog=True)
+
     def asset(self, ident, name):
+        if ident == "donkey" and name in DONKEY_STAGES.values():
+            return (ASSET_DIR / ident / name).read_bytes()
         if ident in self.builtins and name in _artwork_names(self.builtins[ident]):
             return (ASSET_DIR / ident / name).read_bytes()
         with self.lock:

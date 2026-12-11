@@ -38,7 +38,9 @@ The Mac development preview puts today’s hours, rates, and pause button in a f
 
 The menu-bar app and floating window are available as a [build-from-source preview](macos/README.md). The interface supports English and Simplified Chinese. Animations follow the macOS Reduce Motion setting.
 
-Open **Appearance** to try the donkey, Office Cat, or Rainy Café, each with its own palette and animations. You can also mix and match or import your own ZIP pack. [Office Cat example source](static/appearance/cat) · [Theme development guide](docs/APPEARANCE.md)
+Still deciding whether to call it a day? The donkey has already packed. Set a seven-hour workday and it packs at hour seven, flashes a low battery at nine, and slumps over at eleven. Only today's recorded work counts. The timer keeps running.
+
+Open **Appearance** to try the original donkey, Office Cat, Rainy Café, Jungle Monkey, Blue Sky Pup, or Aurora Penguin. Click **Next action** to see each pet at work or on a break. Mix and match palettes and pets, or import your own ZIP pack. [Office Cat example source](static/appearance/cat) · [Theme development guide](docs/APPEARANCE.md)
 
 ## Where is my data?
 

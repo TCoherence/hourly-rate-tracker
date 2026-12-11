@@ -12,7 +12,8 @@ import threading
 import time
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from backend.domain.core import validate_salary_amount, validate_salary_history, validate_theoretical_daily_hours
+from backend.domain.core import (unique_wall_timestamp, validate_salary_amount, validate_salary_history,
+                                 validate_theoretical_daily_hours)
 from backend.tracking.vpn import UUID, LOCAL_STATUS_SCRIPT, validate_status_script
 from backend.storage.timezone_detect import detect_system_timezone
 from backend.storage.legacy_compat import migrate_settings
@@ -29,10 +30,11 @@ DEFAULTS = {"annual_salary": None, "salary_history": [], "currency": "USD", "tim
 
 
 class UnknownTimezoneChangeError(ValueError):
-    """Changing the timezone would silently move confirmed unknown spans."""
+    """Changing the timezone would invalidate a saved history decision."""
 
 
 UNKNOWN_TIMEZONE_ERROR = "已有未知时段确认，请先逐条撤销这些确认，再修改时区。"
+LEGACY_CUTOFF_ERROR = "修改时区会移动旧版修正的截止时间。请先备份并重新保存这些日期的修正。"
 
 
 def resolve_local_adapter(settings, directory):
@@ -175,6 +177,11 @@ def _manual_minute(value, *, end=False):
     return hour * 60 + minute
 
 
+def _manual_revision(payload, timezone):
+    # A timezone change can give the very same wall-clock input a new meaning.
+    return hashlib.sha256((timezone + "\0" + payload).encode()).hexdigest()
+
+
 def _validate_manual_entries(entries, timezone, now=None):
     if not isinstance(entries, list) or not 1 <= len(entries) <= 366:
         raise ValueError("每次请提交 1 至 366 天的补记")
@@ -190,7 +197,7 @@ def _validate_manual_entries(entries, timezone, now=None):
         if kind not in ("daily_total", "intervals", "intervals_override"):
             raise ValueError("补记类型须为每日总时长或具体时间段")
         required = {"date", "kind", "hours" if kind == "daily_total" else "intervals"}
-        allowed = required | {"note"} | ({"edit_cutoff", "edit_revision", "present_end", "present_closed"} if kind == "intervals_override" else set())
+        allowed = required | {"note", "edit_revision"} | ({"edit_cutoff", "present_end", "present_closed"} if kind == "intervals_override" else set())
         if not required.issubset(entry) or set(entry) - allowed:
             raise ValueError("补记字段不完整或包含不支持的字段")
         day = _manual_date(entry["date"])
@@ -203,6 +210,11 @@ def _validate_manual_entries(entries, timezone, now=None):
         if not isinstance(note, str) or len(note) > 500:
             raise ValueError("补记备注须为文字，且不超过 500 字")
         value = {"date": day.isoformat(), "kind": kind, "note": note}
+        if "edit_revision" in entry:
+            revision = entry["edit_revision"]
+            if not isinstance(revision, str) or len(revision) != 64:
+                raise ValueError("请重新读取工作历史，取得当前记录版本")
+            value["edit_revision"] = revision
         if kind == "daily_total":
             if day == today:
                 raise ValueError("今天仍在计时，请使用具体时间段补记；每日总时长仅用于过去日期")
@@ -220,13 +232,11 @@ def _validate_manual_entries(entries, timezone, now=None):
                 if (type(cutoff) is not int or cutoff < 0 or cutoff % 60 or cutoff > now
                         or datetime.fromtimestamp(cutoff, zone).date() != day):
                     raise ValueError("请重新读取今天的记录，取得有效的修正截止时间")
-                revision = entry.get("edit_revision")
-                if not isinstance(revision, str) or len(revision) != 64:
+                if "edit_revision" not in value:
                     raise ValueError("请重新读取今天的记录，取得修正版本")
                 value["edit_cutoff"] = cutoff
                 value["edit_cutoff_local"] = datetime.fromtimestamp(cutoff, zone).strftime("%H:%M")
-                value["edit_revision"] = revision
-            elif cutoff is not None or entry.get("edit_revision") is not None:
+            elif cutoff is not None:
                 raise ValueError("过去日期的整日修正不能指定截止时间")
             present_end = entry.get("present_end")
             present_closed = entry.get("present_closed", False)
@@ -251,6 +261,7 @@ def _validate_manual_entries(entries, timezone, now=None):
                 raise ValueError("每天请填写 1 至 12 个补记时间段")
             ranges = []
             present_tail = None
+            midnight = datetime.combine(day, datetime.min.time())
             for index, interval in enumerate(intervals):
                 if not isinstance(interval, dict) or set(interval) != {"start", "end"}:
                     raise ValueError("每个补记时间段须包含开始和结束时间")
@@ -258,9 +269,13 @@ def _validate_manual_entries(entries, timezone, now=None):
                 end = _manual_minute(interval["end"], end=True)
                 if end <= start:
                     raise ValueError("补记时间段须在同一天内，且结束时间晚于开始时间")
+                # Validate new inputs only. Persisted records and old backups
+                # retain their original interpretation, including at 24:00.
+                start_at = unique_wall_timestamp(midnight + timedelta(minutes=start), zone)
+                end_at = unique_wall_timestamp(midnight + timedelta(minutes=end), zone)
+                if start_at is None or end_at is None or start_at >= end_at:
+                    raise ValueError("当天时钟发生变化，请避开重复或不存在的开始和结束时间。")
                 if kind == "intervals_override" and day == today:
-                    end_at = (datetime.combine(day + timedelta(days=1), datetime.min.time(), zone).timestamp()
-                              if end == 1440 else datetime.combine(day, datetime_time(end // 60, end % 60), zone).timestamp())
                     if end_at > cutoff:
                         if (present_end is None or index != len(intervals) - 1
                                 or interval["end"] != present_end):
@@ -352,32 +367,52 @@ class Store:
         """Do not silently remap confirmed wall-clock spans to new instants."""
         if previous == proposed:
             return
+        old_zone, new_zone = ZoneInfo(previous), ZoneInfo(proposed)
         with self.lock:
-            rows = self.db.execute("SELECT payload FROM manual_entries WHERE payload LIKE ?",
-                                   ('%"unknown_corrections"%',))
+            rows = self.db.execute("SELECT payload FROM manual_entries WHERE payload LIKE ? OR payload LIKE ?",
+                                   ('%"unknown_corrections"%', '%"edit_cutoff"%'))
             for (payload,) in rows:
-                if json.loads(payload).get("unknown_corrections"):
+                entry = json.loads(payload)
+                if entry.get("unknown_corrections"):
                     raise UnknownTimezoneChangeError(UNKNOWN_TIMEZONE_ERROR)
+                # Old backups can store an absolute cutoff without the wall
+                # clock time. Moving only that cutoff may erase part of the
+                # work or even put the boundary outside its recorded date.
+                if "edit_cutoff" in entry and "edit_cutoff_local" not in entry:
+                    cutoff = entry["edit_cutoff"]
+                    if datetime.fromtimestamp(cutoff, old_zone).utcoffset() != datetime.fromtimestamp(cutoff, new_zone).utcoffset():
+                        raise UnknownTimezoneChangeError(LEGACY_CUTOFF_ERROR)
 
     def manual_entries(self):
         with self.lock:
             rows = self.db.execute("SELECT payload FROM manual_entries ORDER BY date").fetchall()
             return [json.loads(payload) for (payload,) in rows]
 
+    def manual_snapshot(self):
+        """Pair visible rows with tokens from the same read, including absence."""
+        with self.lock:
+            zone = self.settings()["timezone"]
+            rows = self.db.execute("SELECT date,payload FROM manual_entries ORDER BY date").fetchall()
+            return {"entries": [json.loads(payload) for _, payload in rows], "timezone": zone,
+                    "edit_revisions": {day: _manual_revision(payload, zone) for day, payload in rows},
+                    "empty_edit_revision": _manual_revision("", zone)}
+
     def manual_revision(self, day):
         with self.lock:
             row = self.db.execute("SELECT payload FROM manual_entries WHERE date=?", (day,)).fetchone()
-            return hashlib.sha256((row[0] if row else "").encode()).hexdigest()
+            return _manual_revision(row[0] if row else "", self.settings()["timezone"])
 
     def save_manual_entries(self, entries, now=None, precommit=None):
         with self.lock:
-            validated = _validate_manual_entries(entries, self.settings()["timezone"], now)
             with self.db:
+                self.db.execute("BEGIN IMMEDIATE")
+                zone = self.settings()["timezone"]
+                validated = _validate_manual_entries(entries, zone, now)
                 for entry in validated:
                     old = self.db.execute("SELECT payload FROM manual_entries WHERE date=?", (entry["date"],)).fetchone()
                     previous = json.loads(old[0]) if old else None
                     revision = entry.pop("edit_revision", None)
-                    if revision is not None and revision != hashlib.sha256((old[0] if old else "").encode()).hexdigest():
+                    if revision is not None and revision != _manual_revision(old[0] if old else "", zone):
                         raise ValueError("当天记录已发生变化，请重新读取后再修正")
                     # Local unknown resolutions are independent of the usual
                     # day editor and must survive subsequent manual saves.
@@ -424,10 +459,13 @@ class Store:
                     precommit()
             return self.manual_entries()
 
-    def delete_manual_entry(self, day):
+    def delete_manual_entry(self, day, edit_revision=None):
         day = _manual_date(day).isoformat()
         with self.lock:
             with self.db:
+                self.db.execute("BEGIN IMMEDIATE")
+                if edit_revision is not None and edit_revision != self.manual_revision(day):
+                    raise ValueError("当天记录已发生变化，请重新读取后再修正")
                 current = self.db.execute("SELECT payload FROM manual_entries WHERE date=?", (day,)).fetchone()
                 corrections = json.loads(current[0]).get("unknown_corrections", []) if current else []
                 backup = self.db.execute("SELECT payload FROM manual_override_backups WHERE date=?", (day,)).fetchone()
@@ -453,10 +491,13 @@ class Store:
                     self.db.execute("DELETE FROM manual_entries WHERE date=?", (day,))
             return self.manual_entries()
 
-    def set_unknown_corrections(self, day, corrections, precommit=None):
+    def set_unknown_corrections(self, day, corrections, precommit=None, *, edit_revision=None):
         """Update just one day's independently undoable unknown resolutions."""
         day = _manual_date(day).isoformat()
         with self.lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            if edit_revision is not None and edit_revision != self.manual_revision(day):
+                raise ValueError("当天记录已发生变化，请重新读取后再修正")
             row = self.db.execute("SELECT payload FROM manual_entries WHERE date=?", (day,)).fetchone()
             entry = json.loads(row[0]) if row else {"date": day, "kind": "intervals", "note": "", "intervals": []}
             if entry["kind"] == "daily_total":

@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "name": "Jungle Monkey",
+  "name_zh": "丛林吗喽",
+  "author": "Donkey Hours",
+  "license": "MIT",
+  "palette": {
+    "light": {
+      "background": "#f2f4e5",
+      "surface": "#fffcf1",
+      "text": "#273922",
+      "accent": "#306538",
+      "hours": "#35754c",
+      "rate": "#9f531e",
+      "heatmap": [
+        "#e3ebcc",
+        "#c3dda6",
+        "#92c17d",
+        "#57a165",
+        "#2a694b"
+      ]
+    },
+    "dark": {
+      "background": "#192a20",
+      "surface": "#23372a",
+      "text": "#eff6d8",
+      "accent": "#b4df78",
+      "hours": "#95df95",
+      "rate": "#ffbd71",
+      "heatmap": [
+        "#324933",
+        "#44613a",
+        "#638c48",
+        "#8cbf58",
+        "#c1e987"
+      ]
+    }
+  },
+  "pet": {
+    "idle": "idle.png",
+    "work": "work.gif",
+    "ready": "ready.gif",
+    "tired": "tired.gif",
+    "spent": "spent.gif",
+    "rest": "rest.gif",
+    "sleep": "sleep.gif",
+    "pack": "pack.png",
+    "docked": "docked.png"
+  },
+  "variants": {
+    "work": [
+      "inbox.gif",
+      "clock.gif"
+    ],
+    "rest": [
+      "music.gif",
+      "sip.gif"
+    ]
+  }
+}

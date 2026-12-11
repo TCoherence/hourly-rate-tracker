@@ -10,7 +10,7 @@ import time
 import urllib.request
 import webbrowser
 
-from backend.paths import ROOT
+from backend.paths import ROOT, SERVICE_IDENTITY
 from backend.storage.instance import AlreadyRunning, InstanceLock, is_locked
 from backend.storage.data_directory import DirectoryError, locked_data_directory
 
@@ -35,22 +35,26 @@ def running(directory=DATA):
                 return None
         request = urllib.request.Request(url + "/api/session", headers={"X-Session-Token": token})
         with LOCAL.open(request, timeout=1) as response:
+            compatible = response.getheader("X-Hourly-Service") == SERVICE_IDENTITY
             csrf = json.load(response)["csrf_token"]
         if not isinstance(csrf, str) or not csrf:
             return None
         if not isinstance(pair_token, str):
             return None
-        return {"url": url, "session_token": token, "csrf_token": csrf, "pair_token": pair_token}
+        return {"url": url, "session_token": token, "csrf_token": csrf, "pair_token": pair_token,
+                "compatible": compatible}
     except (OSError, ValueError, TypeError, KeyError):
         return None
 
 
-def stop(directory=DATA):
+def stop(directory=DATA, *, only_if_incompatible=False):
     access = running(directory)
     if access is None:
         if is_locked(directory):
             raise SystemExit("本机服务尚未就绪或访问凭据不可用；请稍后重试 stop-hourly-rate.command。")
         print("本机采集工具没有运行。")
+        return
+    if only_if_incompatible and access["compatible"]:
         return
     request = urllib.request.Request(access["url"] + "/api/stop", data=b"{}", method="POST",
         headers={"Content-Type": "application/json", "X-CSRF-Token": access["csrf_token"],
@@ -124,11 +128,15 @@ def main():
         "--version", action="version", version=(ROOT / "VERSION").read_text(encoding="ascii").strip()
     )
     parser.add_argument("--stop", action="store_true")
+    parser.add_argument("--restart-if-incompatible", action="store_true",
+                        help="仅在与当前版本不匹配时重启后台，会短暂中断计时")
     parser.add_argument("--data-dir", type=Path, default=None)
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--no-browser", action="store_true", help="启动服务，但不打开浏览器")
     parser.add_argument("--browser-app", metavar="APP", help="在指定 macOS 浏览器应用中打开本机入口")
     args = parser.parse_args()
+    if args.stop and args.restart_if_incompatible:
+        parser.error("--stop and --restart-if-incompatible cannot be combined")
     if not 0 <= args.port <= 65535:
         parser.error("invalid port")
     if args.browser_app is not None and (not args.browser_app.strip() or args.no_browser or args.stop):
@@ -141,11 +149,17 @@ def main():
             directory = directory_lock.directory
             if args.stop:
                 return stop(directory)
+            if args.restart_if_incompatible:
+                stop(directory, only_if_incompatible=True)
             access = start(directory, args.port)
     except AlreadyRunning:
         raise SystemExit("另一次启动或停止仍在进行，请稍后重试。") from None
     except DirectoryError as error:
         raise SystemExit(str(error)) from None
+    if not access["compatible"]:
+        print("当前复用了其他版本的后台。请保存编辑，退出浮窗，停止旧后台后再启动新版。\n"
+              "Reusing a different service version. Save edits, quit the floating app, stop the old service and relaunch.",
+              file=sys.stderr)
     if not args.no_browser:
         open_browser(access, args.browser_app)
     print("本机仪表盘已就绪；关闭浏览器后仍会记录。用 stop-hourly-rate.command 结束后台运行。")

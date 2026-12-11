@@ -220,6 +220,24 @@ struct PetSkin {
     }
 }
 
+/// Interleave a milestone with the normal eight-second work slots. Keep the
+/// time within each slot so the native typing and writing frames still move.
+struct PetPlayback {
+    let time: TimeInterval
+    let stage: String?
+
+    init(seconds: TimeInterval, mood: DonkeyMood, stage: String?, reducedMotion: Bool) {
+        guard mood == .work, !reducedMotion, let stage, ["ready", "tired", "spent"].contains(stage) else {
+            self.time = seconds
+            self.stage = nil
+            return
+        }
+        let slot = Int(seconds / 8)
+        self.time = Double(slot / 2) * 8 + seconds.truncatingRemainder(dividingBy: 8)
+        self.stage = slot % 2 == 1 ? stage : nil
+    }
+}
+
 private struct AnimatedPetImage: NSViewRepresentable {
     let image: NSImage
 
@@ -254,6 +272,7 @@ private struct AnimatedPetImage: NSViewRepresentable {
     @Published var colorMode: ColorScheme?
     @Published var palettes: [String: PetPalette] = [:]
     @Published var skin: PetSkin?
+    @Published var workStage: String?
     @Published var status: PetTrackingStatus = .unknown
     @Published var actualRate: String?
     @Published var theoreticalRate: String?
@@ -952,10 +971,11 @@ struct PetSkinArtwork: View {
     let skin: PetSkin?
     var allowAnimation = false
     var variantTime: TimeInterval?
+    var stage: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        if let art = skin?.image(for: pose.skinKey, reduceMotion: reduceMotion, at: variantTime) {
+        if let art = skin?.image(for: stage ?? pose.skinKey, reduceMotion: reduceMotion, at: variantTime) {
             if allowAnimation, !reduceMotion, let animation = art.animation {
                 AnimatedPetImage(image: animation).clipped().allowsHitTesting(false)
             } else {
@@ -1054,7 +1074,7 @@ struct PetEdgeArtwork: View {
                 .frame(width: 88, height: 46)
                 .position(mascotCenter)
                 .opacity(1 - pack)
-            PetSkinArtwork(pose: skin != nil && skin?.poses["pack"] == nil ? pose : .packed, skin: skin)
+            PetSkinArtwork(pose: skin?.poses["idle"] != nil && skin?.poses["pack"] == nil ? pose : .packed, skin: skin)
                 .frame(width: 88, height: 46)
                 .scaleEffect(1 - 0.45 * slide)
                 .rotationEffect(.degrees(-5 * sin(.pi * slide)))
@@ -1267,15 +1287,18 @@ private struct FloatingPetView: View {
     private var petButton: some View {
         let mood = model.status.mood
         let state = DonkeyPose.forTime(0, mood: mood, reducedMotion: true).skinKey
-        let hasVariants = !(model.skin?.variants[state]?.isEmpty ?? true)
-        let drawsDefaultPoses = model.skin == nil && (mood == .work || mood == .rest)
+        let stage = model.workStage.flatMap { model.skin?.poses[$0] != nil ? $0 : nil }
+        let hasVariants = stage != nil || !(model.skin?.variants[state]?.isEmpty ?? true)
+        let drawsDefaultPoses = model.skin?.poses["idle"] == nil && (mood == .work || mood == .rest)
         return Button(action: toggleDetails) {
             VStack(spacing: 1) {
                 TimelineView(.animation(minimumInterval: mood == .rest && !hasVariants ? 1 : 0.5,
                                         paused: reduceMotion || !(drawsDefaultPoses || hasVariants))) { context in
-                    let pose = DonkeyPose.forTime(context.date.timeIntervalSince1970,
-                                                  mood: mood, reducedMotion: reduceMotion)
-                    PetSkinArtwork(pose: pose, skin: model.skin, allowAnimation: true, variantTime: context.date.timeIntervalSince1970)
+                    let playback = PetPlayback(seconds: context.date.timeIntervalSince1970, mood: mood,
+                                               stage: stage, reducedMotion: reduceMotion)
+                    let pose = DonkeyPose.forTime(playback.time, mood: mood, reducedMotion: reduceMotion)
+                    PetSkinArtwork(pose: pose, skin: model.skin, allowAnimation: true,
+                                   variantTime: playback.time, stage: playback.stage)
                         .frame(width: 88, height: 46)
                         .opacity(model.revealing == nil || reduceMotion ? 1 : 0)
                 }

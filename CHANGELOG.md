@@ -6,7 +6,12 @@
 
 ### 简体中文
 
-- 新增「雨天咖啡馆」主题。原版小驴会写便签和伸懒腰，办公室猫与雨衣小驴也会轮换工作和休息动作。三只桌宠都可以在「外观」逐个预览动作。
+- 六只桌宠会跟着今天的实际工时变换动作。达到设置中的每日标准工时就准备收工，超过 2 小时显示低电量，超过 4 小时累趴。可在「外观」预览。
+- 演示预览使用独立数据。切换时立即隐藏本机内容，演示中的显示开关只影响示例。新版遇到不兼容的后台会提示切换，普通启动仍复用正在运行的服务。
+- 工作历史保存和撤销会检查其他窗口的修改。夏令时切换日按实际经过的时间显示时长，拒绝有歧义或不存在的时间端点。旧记录可保留并撤销。
+- 每日 CSV 包含整月手动暂停的日期。重新导入相同主题不会多占名额，「外观」可移除未使用的导入包。
+- 新增「丛林吗喽」「晴空小狗」和「极光企鹅」三套主题。休息时，吗喽会捧香蕉，小狗会玩球，企鹅会抱着鱼。外观预览也能查看收工和靠边的样子。
+- 新增「雨天咖啡馆」主题。原版小驴会写便签和伸懒腰，办公室猫与雨衣小驴也会轮换工作和休息动作。可以在「外观」逐个预览动作。
 - 「外观」可整套切换小驴、办公室猫或导入的主题，也可单独搭配配色和桌宠。Web 与 Mac 浮窗共享选择，桌宠动画在收起与展开时保持相同大小。
 - 「外观」提供可下载的示例 ZIP。仓库里的办公室猫素材和双语指南可以直接用来做新主题。
 - Mac 浮窗比较实际时薪和理论时薪、今日实际工时和设置中的每日标准工时。两项差值各自跟随对应的显示开关。
@@ -14,7 +19,12 @@
 
 ### English
 
-- The Rainy Café theme joins Office Cat. The original donkey now writes notes and stretches. All three pets rotate work and rest actions, with individual previews in Appearance.
+- All six pets pack their bags at your daily target, run low on battery two hours later and slump over after four extra hours. Preview these poses in Appearance.
+- Demo mode uses independent data, hides the live dashboard during transitions and keeps its visibility switches local to the demo. The app warns about incompatible services and reuses the running service until you choose to switch.
+- Work History checks for edits in other windows before saving or undoing. On clock-change days it shows elapsed time and rejects ambiguous or nonexistent endpoints. Legacy records remain available to undo.
+- Daily CSV exports include entire months spent on manual pause. Reimporting identical artwork and settings reuses the existing theme. Remove unused packs in Appearance.
+- Jungle Monkey, Blue Sky Pup, and Aurora Penguin bring three new palettes and break-time animations. Look for a banana, a bouncing ball, or a fish. Appearance now previews the packed and docked poses.
+- The Rainy Café theme joins Office Cat. The original donkey now writes notes and stretches. Pets rotate work and rest actions, with individual previews in Appearance.
 - Appearance switches between matching palettes and pets as a theme, with separate controls for custom combinations. Web and Mac share the selection, and animated pets stay the same size when the widget expands.
 - Appearance offers a downloadable example ZIP. The repository includes the Office Cat assets and a bilingual guide for building your own theme.
 - The Mac widget compares effective pay with the theoretical rate and today's hours with the configured standard daily hours. Each percentage follows its own visibility setting.

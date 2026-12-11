@@ -156,6 +156,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     private var grantCheckActive = false
     private var pendingDashboardPanel: String?
     private var requestedPet: ServiceBridge.Appearance.Pet?
+    private var serviceWarning: NSMenuItem?
+    private var artworkRetryAfter: Date?
     private var petArtworkTask: Task<Void, Never>?
     private var generation = 0
 
@@ -218,6 +220,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
         let state = NSMenuItem(title: L("正在连接本机服务…", "Connecting to local service…"), action: nil, keyEquivalent: "")
         state.isEnabled = false
         menu.addItem(state)
+        serviceWarning = addMenu(menu, "", #selector(explainServiceUpdate), "")
+        serviceWarning?.isHidden = true
         menu.addItem(.separator())
         addMenu(menu, L("打开仪表盘", "Open Dashboard"), #selector(openDashboardAction), "")
         addMenu(menu, L("设置…", "Settings…"), #selector(openSettingsAction), ",")
@@ -245,6 +249,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
         item.target = self
         menu.addItem(item)
         return item
+    }
+
+    @objc private func explainServiceUpdate() {
+        guard !starting, !model.isBusy, serviceWarning?.isHidden == false else { return }
+        let alert = NSAlert()
+        alert.messageText = L("浮窗与后台版本不匹配", "The floating app and service versions don’t match")
+        alert.informativeText = L("请先保存各窗口的编辑。切换到此 App 自带的后台会短暂中断计时，刷新仪表盘并丢弃未保存的草稿。其他浏览器窗口请手动刷新。",
+                                  "Save edits in all windows first. Switching to the bundled service briefly interrupts tracking and reloads this dashboard, discarding unsaved drafts. Reload other browser tabs manually.")
+        alert.addButton(withTitle: L("取消", "Cancel"))
+        alert.addButton(withTitle: L("切换并刷新", "Switch and reload"))
+        guard alert.runModal() == .alertSecondButtonReturn else { return }
+        startOrReconnect(openDashboardAfter: true, restartIfIncompatible: true)
     }
 
     /// Called for every authenticated preference response, including changes
@@ -440,10 +456,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
         let palettes = value?.palette.colors?.mapValues { PetPalette(surface: $0.surface, text: $0.text, accent: $0.accent) } ?? [:]
         if model.palettes != palettes { model.palettes = palettes }
         let pet = value?.pet
-        guard pet != requestedPet else { return }
+        guard pet != requestedPet || artworkRetryAfter.map({ $0 <= Date() }) == true else { return }
+        artworkRetryAfter = nil
         requestedPet = pet
         petArtworkTask?.cancel()
-        guard let client, let poses = pet?.poses, poses["idle"] != nil else {
+        guard let client, let poses = pet?.poses, !poses.isEmpty else {
             model.skin = nil
             return
         }
@@ -459,11 +476,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
             }
             guard !Task.isCancelled, requestedPet == pet else { return }
             let artwork = poses.compactMapValues { images[$0] }
-            if artwork["idle"] != nil {
+            // The built-in vector donkey has only the extra workday GIFs.
+            if images.count < paths.count { artworkRetryAfter = Date().addingTimeInterval(30) }
+            if artwork["idle"] != nil || (poses["idle"] == nil && !artwork.isEmpty) {
                 model.skin = PetSkin(poses: artwork, variants: variants.mapValues { $0.compactMap { images[$0] } })
             } else {
                 model.skin = nil
-                requestedPet = nil
             }
         }
     }
@@ -522,6 +540,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
 
     private func clear(_ message: String, hidePrivacy: Bool = true) {
         lastDashboard = nil
+        model.workStage = nil
         if hidePrivacy { hideDisplayValues() }
         model.status = .unknown
         model.canEnableTracking = false
@@ -536,7 +555,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
         setMenuState(.unknown, message)
     }
 
-    private func startOrReconnect(openDashboardAfter: Bool) {
+    private func startOrReconnect(openDashboardAfter: Bool, restartIfIncompatible: Bool = false) {
         guard !starting, !model.isBusy else { return }
         starting = true
         generation += 1
@@ -544,11 +563,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
         clear(L("正在连接本机服务…", "Connecting to local service…"))
         Task {
             do {
-                let directory = try await Task.detached { try ServiceLauncher.start() }.value
+                let directory = try await Task.detached {
+                    try ServiceLauncher.start(restartIfIncompatible: restartIfIncompatible)
+                }.value
                 self.client = ServiceBridge(directory: directory)
                 self.starting = false
                 self.refresh()
                 self.refreshDisplayPreferences()
+                if restartIfIncompatible, let view = self.webView, let url = try? self.client?.dashboardURL() {
+                    view.load(URLRequest(url: url))
+                }
                 if openDashboardAfter || self.pendingDashboardPanel != nil { self.openDashboard() }
             } catch {
                 self.client = nil
@@ -584,6 +608,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
 
     private func apply(_ data: ServiceBridge.Dashboard) {
         lastDashboard = data
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        serviceWarning?.isHidden = data.service?.matches(version) == true
+        serviceWarning?.title = L("⚠ 后台版本不匹配 · 如何更新…", "⚠ Service version mismatch · How to update…")
         let settings = data.settings
         let collector = data.collector
         model.isTrackingEnabled = settings.trackingEnabled
@@ -615,6 +642,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
             guard let value, value.isFinite else { return nil }
             return "\(settings.currency) \(String(format: "%.2f", value)) \(L("/ 小时", "/ hr"))"
         }
+        let stage = model.status == .recording ? data.summary.petStage : nil
+        if model.workStage != stage { model.workStage = stage }
         model.actualRate = rate(data.summary.actualRate)
         model.theoreticalRate = rate(data.summary.theoreticalRate)
         model.rateChange = data.summary.rateChange
