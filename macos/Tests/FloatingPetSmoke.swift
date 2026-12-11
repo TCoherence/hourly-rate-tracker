@@ -55,14 +55,22 @@ import Foundation
         precondition(DonkeyPose.forTime(9, mood: .work, reducedMotion: false) == .lookLeft)
         precondition(DonkeyPose.forTime(11, mood: .work, reducedMotion: false) == .lookRight)
         precondition(DonkeyPose.forTime(15, mood: .work, reducedMotion: false) == .worried)
-        precondition(DonkeyPose.forTime(6, mood: .rest, reducedMotion: false) == .coffee)
-        precondition(DonkeyPose.forTime(12, mood: .rest, reducedMotion: false) == .phone)
+        precondition(DonkeyPose.forTime(16, mood: .work, reducedMotion: false) == .writingUp)
+        precondition(DonkeyPose.forTime(16.5, mood: .work, reducedMotion: false) == .writingDown)
+        precondition(DonkeyPose.forTime(24, mood: .work, reducedMotion: false) == .typingUp)
+        precondition(DonkeyPose.forTime(8, mood: .rest, reducedMotion: false) == .coffee)
+        precondition(DonkeyPose.forTime(16, mood: .rest, reducedMotion: false) == .phone)
+        precondition(DonkeyPose.forTime(24, mood: .rest, reducedMotion: false) == .stretchUp)
+        precondition(DonkeyPose.forTime(25, mood: .rest, reducedMotion: false) == .stretchDown)
+        precondition(DonkeyPose.forTime(32, mood: .rest, reducedMotion: false) == .resting)
         precondition(DonkeyPose.forTime(15, mood: .work, reducedMotion: true) == .typingUp)
-        precondition(DonkeyPose.forTime(12, mood: .rest, reducedMotion: true) == .resting)
+        precondition(DonkeyPose.forTime(25, mood: .rest, reducedMotion: true) == .resting)
         precondition(DonkeyPose.forTime(12, mood: .sleep, reducedMotion: false) == .sleep)
         for pose in DonkeyPose.allCases { precondition(DonkeyArtwork.image(pose: pose) != nil) }
         precondition(DonkeyArtwork.image(pose: .lookLeft)?.tiffRepresentation != DonkeyArtwork.image(pose: .lookRight)?.tiffRepresentation)
         precondition(DonkeyArtwork.image(pose: .coffee)?.tiffRepresentation != DonkeyArtwork.image(pose: .phone)?.tiffRepresentation)
+        precondition(DonkeyArtwork.image(pose: .writingUp)?.tiffRepresentation != DonkeyArtwork.image(pose: .writingDown)?.tiffRepresentation)
+        precondition(DonkeyArtwork.image(pose: .stretchUp)?.tiffRepresentation != DonkeyArtwork.image(pose: .stretchDown)?.tiffRepresentation)
 
         // Starting tracking is separate from ending a manual pause. A stale
         // or unknown state must never offer an action that changes the timer.

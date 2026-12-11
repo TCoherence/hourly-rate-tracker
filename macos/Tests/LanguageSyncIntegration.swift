@@ -137,10 +137,17 @@ import WebKit
         precondition(appearance?.pet.poses?["idle"] == "/api/appearance/assets/cat/idle.png")
         precondition(delegate.model.skin?.poses["work"]?.animation != nil)
         precondition(delegate.model.skin?.poses["docked"]?.still != nil)
+        guard let skin = delegate.model.skin, let alternatives = skin.variants["work"], alternatives.count == 2 else { throw Failure.missingMenu }
+        precondition(skin.image(for: "work", reduceMotion: false, at: 0)?.still === skin.poses["work"]?.still)
+        precondition(skin.image(for: "work", reduceMotion: false, at: 8)?.still === alternatives[0].still)
+        precondition(skin.image(for: "work", reduceMotion: false, at: 16)?.still === alternatives[1].still)
+        precondition(skin.image(for: "work", reduceMotion: false, at: 24)?.still === skin.poses["work"]?.still)
+        precondition(skin.image(for: "work", reduceMotion: true, at: 8)?.still === skin.poses["idle"]?.still)
         precondition(delegate.model.palettes["dark"]?.accent == "#90ded3" && delegate.model.colorMode == .dark)
         let updated = try await view.evaluateJavaScript("document.documentElement.hasAttribute('data-custom-palette') && document.getElementById('work-pet-image').src.includes('/cat/') && document.getElementById('work-pet-image').naturalWidth > 0 && document.getElementById('work-donkey').hasAttribute('hidden')")
         precondition(updated as? Bool == true)
-        try await checkCatLayout(delegate)
+        try await checkPetLayout(delegate, prefix: "cat")
+        delegate.showPet()
 
         let importScript = """
           document.getElementById('open-appearance').click();
@@ -182,10 +189,33 @@ import WebKit
         precondition(delegate.model.palettes.isEmpty && delegate.model.skin?.poses["work"]?.animation != nil)
         let stored = try await bridge.displayPreferences().appearance
         precondition(stored?.pet.poses?["idle"]?.range(of: #"/assets/[a-f0-9]{64}/idle\.png$"#, options: .regularExpression) != nil)
+        _ = try await view.evaluateJavaScript("document.getElementById('open-appearance').click()")
+        for _ in 0..<100 {
+            if (try? await view.evaluateJavaScript(ready)) as? Bool == true { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard try await view.evaluateJavaScript(ready) as? Bool == true else { throw Failure.timeout }
+        _ = try await view.evaluateJavaScript("""
+          const theme = document.getElementById('appearance-theme');
+          theme.value = 'rain-cafe';
+          theme.dispatchEvent(new Event('change'));
+          document.getElementById('appearance-next-action').click();
+          if (!document.getElementById('appearance-pet-image').src.endsWith('/rain-cafe/notes.gif')) throw new Error('Rainy action preview unavailable');
+          document.getElementById('appearance-apply').click();
+          true;
+        """)
+        for _ in 0..<100 {
+            delegate.refreshDisplayPreferences()
+            if delegate.model.palettes["dark"]?.accent == "#f3b18a", delegate.model.skin?.variants["rest"]?.count == 2 { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        precondition(delegate.model.palettes["dark"]?.accent == "#f3b18a")
+        precondition(delegate.model.skin?.variants["work"]?.count == 2 && delegate.model.skin?.variants["rest"]?.count == 2)
+        try await checkPetLayout(delegate, prefix: "rain")
         print("APPEARANCE_SYNC_INTEGRATION_OK")
     }
 
-    @MainActor static func checkCatLayout(_ delegate: AppDelegate) async throws {
+    @MainActor static func checkPetLayout(_ delegate: AppDelegate, prefix: String) async throws {
         guard let window = delegate.pet.window, let screen = NSScreen.main, let content = window.contentView else {
             throw Failure.missingMenu
         }
@@ -208,8 +238,8 @@ import WebKit
             for y in 0..<bitmap.pixelsHigh {
                 for x in 0..<bitmap.pixelsWide {
                     guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB),
-                          color.redComponent > 0.72, color.greenComponent > 0.38, color.greenComponent < 0.69,
-                          color.blueComponent < 0.42, color.alphaComponent > 0.95 else { continue }
+                          color.redComponent > 0.72, color.greenComponent > 0.38, color.greenComponent < 0.78,
+                          color.blueComponent < 0.49, color.alphaComponent > 0.95 else { continue }
                     minX = min(minX, x); maxX = max(maxX, x)
                     minY = min(minY, y); maxY = max(maxY, y)
                 }
@@ -221,7 +251,7 @@ import WebKit
         }
 
         try await Task.sleep(for: .milliseconds(250))
-        let compact = try paintedCat("cat-compact")
+        let compact = try paintedCat(prefix + "-compact")
         let slot = NSRect(x: anchor.midX - 44, y: anchor.maxY - 50, width: 88, height: 46)
         precondition(slot.insetBy(dx: -1, dy: -1).contains(compact), "Compact GIF paint escaped its slot: \(compact), expected \(slot)")
         for kind in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
@@ -232,13 +262,13 @@ import WebKit
         }
         try await Task.sleep(for: .milliseconds(250))
         precondition(window.frame.width == 228, "Clicking the animated pet should open details")
-        let expanded = try paintedCat("cat-expanded")
+        let expanded = try paintedCat(prefix + "-expanded")
         precondition(slot.insetBy(dx: -1, dy: -1).contains(expanded), "Expanded GIF paint escaped its original slot: \(expanded), expected \(slot)")
         precondition(abs(compact.width - expanded.width) <= 2 && abs(compact.height - expanded.height) <= 2,
                      "Expanding details should preserve the visible pet size")
         delegate.model.status = .paused
         try await Task.sleep(for: .milliseconds(200))
-        let resting = try paintedCat("cat-resting")
+        let resting = try paintedCat(prefix + "-resting")
         precondition(slot.insetBy(dx: -1, dy: -1).contains(resting), "The resting GIF should stay in the same slot")
     }
 }

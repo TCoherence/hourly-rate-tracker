@@ -43,5 +43,14 @@
     "sleep": "sleep.gif",
     "pack": "pack.png",
     "docked": "docked.png"
+  },
+  "variants": {
+    "work": [
+      "notes.gif",
+      "clock.gif"
+    ],
+    "rest": [
+      "stretch.gif"
+    ]
   }
 }

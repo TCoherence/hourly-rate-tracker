@@ -6,6 +6,7 @@
 
 ### 简体中文
 
+- 新增「雨天咖啡馆」主题。原版小驴会写便签和伸懒腰，办公室猫与雨衣小驴也会轮换工作和休息动作。三只桌宠都可以在「外观」逐个预览动作。
 - 「外观」可整套切换小驴、办公室猫或导入的主题，也可单独搭配配色和桌宠。Web 与 Mac 浮窗共享选择，桌宠动画在收起与展开时保持相同大小。
 - 「外观」提供可下载的示例 ZIP。仓库里的办公室猫素材和双语指南可以直接用来做新主题。
 - Mac 浮窗比较实际时薪和理论时薪、今日实际工时和设置中的每日标准工时。两项差值各自跟随对应的显示开关。
@@ -13,6 +14,7 @@
 
 ### English
 
+- The Rainy Café theme joins Office Cat. The original donkey now writes notes and stretches. All three pets rotate work and rest actions, with individual previews in Appearance.
 - Appearance switches between matching palettes and pets as a theme, with separate controls for custom combinations. Web and Mac share the selection, and animated pets stay the same size when the widget expands.
 - Appearance offers a downloadable example ZIP. The repository includes the Office Cat assets and a bilingual guide for building your own theme.
 - The Mac widget compares effective pay with the theoretical rate and today's hours with the configured standard daily hours. Each percentage follows its own visibility setting.

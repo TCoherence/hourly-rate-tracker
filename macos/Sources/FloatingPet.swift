@@ -206,10 +206,17 @@ struct PetRaster {
 
 struct PetSkin {
     let poses: [String: PetRaster]
+    var variants: [String: [PetRaster]] = [:]
 
-    func image(for key: String, reduceMotion: Bool) -> PetRaster? {
+    func image(for key: String, reduceMotion: Bool, at seconds: TimeInterval? = nil) -> PetRaster? {
         guard let pose = poses[key] else { return poses["idle"] }
-        return reduceMotion && pose.isGIF ? poses["idle"] : pose
+        if reduceMotion { return pose.isGIF ? poses["idle"] : pose }
+        if let seconds, let alternatives = variants[key], !alternatives.isEmpty {
+            // Match the Web dashboard's eight-second wall-clock slots.
+            let slot = Int(max(0, seconds) / 8) % (1 + alternatives.count)
+            if slot > 0 { return alternatives[slot - 1] }
+        }
+        return pose
     }
 }
 
@@ -590,7 +597,7 @@ private final class PetPanel: NSPanel {
             let anchor = panel.frame
             if !self.reduceMotion() {
                 let now = Date.now
-                let pose = DonkeyPose.forTime(now.timeIntervalSinceReferenceDate, mood: self.model.status.mood, reducedMotion: false)
+                let pose = DonkeyPose.forTime(now.timeIntervalSince1970, mood: self.model.status.mood, reducedMotion: false)
                 self.model.tucking = PetTuck(edge: edge, start: now, pose: pose)
                 do { try await Task.sleep(for: .seconds(PetEdgeMotion.tuckDuration)) } catch { return }
                 self.model.tucking = nil
@@ -653,14 +660,14 @@ enum DonkeyMood: Equatable { case neutral, work, rest, sleep }
 /// A small, deterministic set of poses. A paused timeline always resolves to
 /// one still image, so Reduce Motion does not hide any controls or data.
 enum DonkeyPose: Hashable, CaseIterable {
-    case neutral, typingUp, typingDown, lookLeft, lookRight, worried
-    case resting, coffee, phone, sleep, packed
+    case neutral, typingUp, typingDown, lookLeft, lookRight, worried, writingUp, writingDown
+    case resting, coffee, phone, stretchUp, stretchDown, sleep, packed
 
     var mood: DonkeyMood {
         switch self {
         case .neutral, .packed: return .neutral
-        case .typingUp, .typingDown, .lookLeft, .lookRight, .worried: return .work
-        case .resting, .coffee, .phone: return .rest
+        case .typingUp, .typingDown, .lookLeft, .lookRight, .worried, .writingUp, .writingDown: return .work
+        case .resting, .coffee, .phone, .stretchUp, .stretchDown: return .rest
         case .sleep: return .sleep
         }
     }
@@ -676,23 +683,27 @@ enum DonkeyPose: Hashable, CaseIterable {
     }
 
     static func forTime(_ seconds: TimeInterval, mood: DonkeyMood, reducedMotion: Bool) -> DonkeyPose {
+        let time = max(0, seconds)
         switch mood {
         case .neutral: return .neutral
         case .sleep: return .sleep
         case .work:
             guard !reducedMotion else { return .typingUp }
-            // Gentle typing alternates twice per second. Every few seconds the
-            // donkey glances around or pauses to worry about the workload.
-            let phase = Int(max(0, seconds)) % 18
-            if (9...10).contains(phase) { return .lookLeft }
-            if (11...12).contains(phase) { return .lookRight }
-            if (15...16).contains(phase) { return .worried }
-            return Int(max(0, seconds) * 2) % 2 == 0 ? .typingUp : .typingDown
+            // The Web dashboard uses these same eight-second action slots.
+            let firstFrame = Int(time * 2) % 2 == 0
+            switch Int(time) % 24 {
+            case 8..<10: return .lookLeft
+            case 10..<12: return .lookRight
+            case 12..<16: return .worried
+            case 16..<24: return firstFrame ? .writingUp : .writingDown
+            default: return firstFrame ? .typingUp : .typingDown
+            }
         case .rest:
             guard !reducedMotion else { return .resting }
-            switch Int(max(0, seconds)) % 18 {
-            case 6..<12: return .coffee
-            case 12..<18: return .phone
+            switch Int(time) % 32 {
+            case 8..<16: return .coffee
+            case 16..<24: return .phone
+            case 24..<32: return Int(time) % 2 == 0 ? .stretchUp : .stretchDown
             default: return .resting
             }
         }
@@ -799,6 +810,15 @@ enum DonkeyArtwork {
           <g class="donkey-work-worry" fill="#a87e70">
             <circle cx="103" cy="26" r="1.5"/><circle cx="109" cy="26" r="1.5"/><circle cx="115" cy="26" r="1.5"/>
           </g>
+          <g class="donkey-work-notes" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M91 54l19-9 23 9-6 8H97z" fill="#f3d6a3" stroke="#9d7162" stroke-width="1.8"/>
+            <path d="M109 48l4 12m-15-5 7-3m-5 7 7-3m10-3 8 3" fill="none" stroke="#b8866c" stroke-width="1.3"/>
+            <g class="donkey-pencil">
+              <path d="M82 57l13-5 8 2" fill="none" stroke="#695a50" stroke-width="4"/>
+              <path d="M96 56l14-12" fill="none" stroke="#a96c79" stroke-width="3"/>
+              <path d="M96 56l2-2" fill="none" stroke="#eed5b3" stroke-width="1.5"/>
+            </g>
+          </g>
           <g class="donkey-rest-coffee">
             <path d="M98 47h19v10c0 5-3 7-9 7s-10-2-10-7zM117 49h3c5 0 5 8-3 8" fill="#f2d3bd" stroke="#9d7768" stroke-width="2" stroke-linejoin="round"/>
             <path d="M103 43c-2-3 3-4 1-7m7 7c-2-3 3-4 1-7" fill="none" stroke="#a98d7b" stroke-width="1.6" stroke-linecap="round"/>
@@ -806,6 +826,13 @@ enum DonkeyArtwork {
           <g class="donkey-rest-phone">
             <rect x="101" y="37" width="18" height="27" rx="3" fill="#8b7770" stroke="#665c55" stroke-width="2"/>
             <rect x="104" y="41" width="12" height="17" rx="1" fill="#b9d4d1"/><circle cx="110" cy="61" r="1" fill="#f2e6dc"/>
+          </g>
+          <g class="donkey-rest-stretch" fill="none" stroke-linecap="round" stroke-linejoin="round">
+            <g class="donkey-stretch-hoof">
+              <path d="M63 56q16 6 24-6l9-9" stroke="#665950" stroke-width="6.5"/>
+              <path d="M64 55q16 5 23-6l8-7" stroke="#b6a194" stroke-width="3.5"/>
+            </g>
+            <path d="M100 31l2-4m5 9 5-1m-4 7 4 2" stroke="#edb067" stroke-width="2"/>
           </g>
           <g class="donkey-sleep-props" fill="none" stroke="#8da8ce" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
             <path d="M100 29h7l-7 7h7m6-19h8l-8 8h8"/>
@@ -862,17 +889,19 @@ enum DonkeyArtwork {
 
     private static func drawing(_ pose: DonkeyPose) -> XMLDocument? {
         guard let document = try? XMLDocument(xmlString: source, options: []) else { return nil }
-        let all = ["donkey-face-neutral", "donkey-face-work", "donkey-work-props", "donkey-work-worry",
-                   "donkey-face-rest", "donkey-rest-props", "donkey-rest-coffee", "donkey-rest-phone",
+        let all = ["donkey-face-neutral", "donkey-face-work", "donkey-work-props", "donkey-work-worry", "donkey-work-notes",
+                   "donkey-face-rest", "donkey-rest-props", "donkey-rest-coffee", "donkey-rest-phone", "donkey-rest-stretch",
                    "donkey-face-sleep", "donkey-sleep-props"]
         let visible: Set<String>
         switch pose {
         case .neutral: visible = ["donkey-face-neutral"]
         case .typingUp, .typingDown, .lookLeft, .lookRight: visible = ["donkey-face-work", "donkey-work-props"]
         case .worried: visible = ["donkey-face-work", "donkey-work-props", "donkey-work-worry"]
+        case .writingUp, .writingDown: visible = ["donkey-face-work", "donkey-work-notes"]
         case .resting: visible = ["donkey-face-rest", "donkey-rest-props"]
         case .coffee: visible = ["donkey-face-rest", "donkey-rest-coffee"]
         case .phone: visible = ["donkey-face-rest", "donkey-rest-phone"]
+        case .stretchUp, .stretchDown: visible = ["donkey-face-rest", "donkey-rest-stretch"]
         case .sleep: visible = ["donkey-face-sleep", "donkey-sleep-props"]
         case .packed: visible = ["donkey-face-neutral", "donkey-work-props"]
         }
@@ -890,10 +919,22 @@ enum DonkeyArtwork {
            let props = (try? document.nodes(forXPath: "//*[@class='donkey-work-props']"))?.first {
             props.children?.compactMap { $0 as? XMLElement }.dropFirst(3).forEach { $0.detach() }
         }
-        if pose == .typingDown,
-           let hoof = (try? document.nodes(forXPath: "//*[@class='donkey-hoof']"))?.first as? XMLElement,
-           let transform = XMLNode.attribute(withName: "transform", stringValue: "translate(0 2)") as? XMLNode {
-            hoof.addAttribute(transform)
+        switch pose {
+        case .writingUp, .writingDown, .stretchUp, .stretchDown:
+            (try? document.nodes(forXPath: "//*[@class='donkey-hoof']"))?.forEach { $0.detach() }
+        default: break
+        }
+        let movingPart: (String, Int)?
+        switch pose {
+        case .typingDown: movingPart = ("donkey-hoof", 2)
+        case .writingDown: movingPart = ("donkey-pencil", 2)
+        case .stretchUp: movingPart = ("donkey-stretch-hoof", -4)
+        default: movingPart = nil
+        }
+        if let (part, distance) = movingPart,
+           let node = (try? document.nodes(forXPath: "//*[@class='\(part)']"))?.first as? XMLElement,
+           let transform = XMLNode.attribute(withName: "transform", stringValue: "translate(0 \(distance))") as? XMLNode {
+            node.addAttribute(transform)
         }
         if pose == .lookLeft || pose == .lookRight,
            let face = (try? document.nodes(forXPath: "//*[local-name()='g' and @class='donkey-face-work']"))?.first as? XMLElement {
@@ -910,12 +951,13 @@ struct PetSkinArtwork: View {
     let pose: DonkeyPose
     let skin: PetSkin?
     var allowAnimation = false
+    var variantTime: TimeInterval?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        if let art = skin?.image(for: pose.skinKey, reduceMotion: reduceMotion) {
+        if let art = skin?.image(for: pose.skinKey, reduceMotion: reduceMotion, at: variantTime) {
             if allowAnimation, !reduceMotion, let animation = art.animation {
-                    AnimatedPetImage(image: animation).clipped().allowsHitTesting(false)
+                AnimatedPetImage(image: animation).clipped().allowsHitTesting(false)
             } else {
                 Image(nsImage: art.still).resizable().aspectRatio(contentMode: .fit)
             }
@@ -1177,7 +1219,7 @@ private struct FloatingPetView: View {
                 TimelineView(.animation) { timeline in
                     let elapsed = timeline.date.timeIntervalSince(reveal.start)
                     let progress = easeProgress(elapsed, after: 0.20, duration: PetEdgeMotion.revealDuration - 0.20)
-                    let pose = DonkeyPose.forTime(timeline.date.timeIntervalSinceReferenceDate,
+                    let pose = DonkeyPose.forTime(timeline.date.timeIntervalSince1970,
                                                   mood: model.status.mood, reducedMotion: false)
                     petButton.padding(.top, 4)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -1223,13 +1265,17 @@ private struct FloatingPetView: View {
     }
 
     private var petButton: some View {
-        Button(action: toggleDetails) {
+        let mood = model.status.mood
+        let state = DonkeyPose.forTime(0, mood: mood, reducedMotion: true).skinKey
+        let hasVariants = !(model.skin?.variants[state]?.isEmpty ?? true)
+        let drawsDefaultPoses = model.skin == nil && (mood == .work || mood == .rest)
+        return Button(action: toggleDetails) {
             VStack(spacing: 1) {
-                TimelineView(.animation(minimumInterval: model.status.mood == .rest ? 2 : 0.5,
-                                        paused: model.skin != nil || reduceMotion || (model.status.mood != .work && model.status.mood != .rest))) { context in
-                    let pose = DonkeyPose.forTime(context.date.timeIntervalSinceReferenceDate,
-                                                  mood: model.status.mood, reducedMotion: reduceMotion)
-                    PetSkinArtwork(pose: pose, skin: model.skin, allowAnimation: true)
+                TimelineView(.animation(minimumInterval: mood == .rest && !hasVariants ? 1 : 0.5,
+                                        paused: reduceMotion || !(drawsDefaultPoses || hasVariants))) { context in
+                    let pose = DonkeyPose.forTime(context.date.timeIntervalSince1970,
+                                                  mood: mood, reducedMotion: reduceMotion)
+                    PetSkinArtwork(pose: pose, skin: model.skin, allowAnimation: true, variantTime: context.date.timeIntervalSince1970)
                         .frame(width: 88, height: 46)
                         .opacity(model.revealing == nil || reduceMotion ? 1 : 0)
                 }

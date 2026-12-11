@@ -30,11 +30,13 @@ class MascotArtworkTests(TestCase):
     def test_rest_variants_and_reduced_motion_have_matching_artwork(self):
         web = (ROOT / 'static/index.html').read_text()
         css = (ROOT / 'static/style.css').read_text()
-        for group in ('donkey-work-worry', 'donkey-rest-coffee', 'donkey-rest-phone'):
+        for group in ('donkey-work-worry', 'donkey-rest-coffee', 'donkey-rest-phone',
+                      'donkey-work-notes', 'donkey-rest-stretch'):
             self.assertIn('class="' + group + '"', web)
             self.assertIn('.' + group, css)
         self.assertIn('@media(prefers-reduced-motion:reduce)', css)
         reduced = css.rsplit('@media(prefers-reduced-motion:reduce)', 1)[1].split('\n', 1)[0]
         self.assertIn('animation:none!important', reduced)
-        self.assertIn('.donkey-rest-coffee', reduced)
-        self.assertIn('.donkey-rest-phone', reduced)
+        appearance = (ROOT / 'static/appearance.js').read_text()
+        self.assertIn('reduceMotion.matches ? 0 : previewAction', appearance)
+        self.assertIn('reduceMotion.matches ? 0 : Math.floor', appearance)

@@ -10,7 +10,10 @@ final class ServiceBridge: NSObject, URLSessionTaskDelegate {
             struct Colors: Decodable { let surface: String; let text: String; let accent: String }
             let colors: [String: Colors]?
         }
-        struct Pet: Decodable { let poses: [String: String]? }
+        struct Pet: Decodable, Equatable {
+            let poses: [String: String]?
+            let variants: [String: [String]]?
+        }
         let selection: Selection
         let palette: Palette
         let pet: Pet
@@ -262,7 +265,7 @@ final class ServiceBridge: NSObject, URLSessionTaskDelegate {
     }
 
     func appearanceAsset(_ path: String) async throws -> Data {
-        let pattern = #"^/api/appearance/assets/(cat|[a-f0-9]{64})/[A-Za-z0-9_-]{1,48}\.(png|gif)$"#
+        let pattern = #"^/api/appearance/assets/(cat|rain-cafe|[a-f0-9]{64})/[A-Za-z0-9_-]{1,48}\.(png|gif)$"#
         guard path.range(of: pattern, options: .regularExpression) != nil else { throw BridgeError.invalidResponse }
         return try await request(path, access: readAccess())
     }

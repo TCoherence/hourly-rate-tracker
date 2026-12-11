@@ -38,11 +38,13 @@ This minimal pet uses one still image. A pack can also provide only a `palette`.
 ```
 
 - `idle` 必须是 PNG。其他动作可省略并回退到待机图。`work`、`rest`、`sleep` 和 `pack` 支持 PNG 或 GIF，`docked` 使用 PNG。「减少动态效果」会用待机图代替 GIF。
+- 可以在 `theme.json` 顶层加 `"variants": {"work": ["notes.gif", "window.gif"], "rest": ["stretch.gif"]}`。对应的 `pet.work` 或 `pet.rest` 是首个动作，两种状态各可加 1–3 个不同素材。Web 和 Mac 每 8 秒轮换一次，点预览里的「下个动作」可以马上查看。
 - 素材用透明背景，同一桌宠的常规动作使用相同画布和主体位置。靠边图可以裁成小头像。ZIP 和解压后内容各最多 12 MiB，单张图最多 3 MiB，每边最多 1024 像素。GIF 最多 120 帧，画布面积乘帧数最多 16,777,216。
 - `palette` 下分别定义 `light`、`dark`，每组填写 `background`、`surface`、`text`、`accent`、`hours`、`rate` 和 5 个 `heatmap` 色阶。颜色用 `#RRGGBB`。文字和强调色需要与背景及卡片达到 4.5:1，对工时和时薪曲线要求 3:1。
 - `theme.json` 与素材放在同一层。可以带上 `LICENSE`、`LICENSE.txt` 或 `README.md`。分享前确认你有权分发相应素材。
 
 - `idle` is a required PNG. Omitted actions use the idle artwork. `work`, `rest`, `sleep`, and `pack` take PNG or GIF. `docked` takes PNG. Reduce Motion substitutes the idle image for GIFs.
+- Add a top-level `"variants": {"work": ["notes.gif", "window.gif"], "rest": ["stretch.gif"]}` to rotate artwork. Each state starts with its existing `pet.work` or `pet.rest` image and accepts one to three distinct alternatives. Web and Mac rotate every eight seconds. Select **Next action** to try each one in the preview.
 - Use transparent backgrounds and align the character consistently across actions. Docked art can be a small cropped portrait. The ZIP and unpacked contents are each limited to 12 MiB. Each image can be up to 3 MiB and 1024 pixels on either side. GIFs support up to 120 frames and 16,777,216 canvas pixels across all frames.
 - A `palette` includes separate `light` and `dark` color sets with `background`, `surface`, `text`, `accent`, `hours`, `rate`, and five `heatmap` colors. Use `#RRGGBB` values. Text and accents need 4.5:1 contrast against the surface and background, and chart lines need 3:1.
 - Place `theme.json` alongside the images. You can include `LICENSE`, `LICENSE.txt`, or `README.md`. Check that you have permission to share the artwork before distributing a pack.

@@ -53,8 +53,12 @@ for file in app.js appearance.js dashboard-translations.js draft-undo.js history
   cp "$project_dir/static/$file" "$backend/static/$file"
 done
 mkdir -p "$backend/static/appearance/cat"
-for file in theme.json idle.png work.gif rest.gif sleep.gif pack.png docked.png; do
+for file in theme.json idle.png work.gif rest.gif sleep.gif pack.png docked.png notes.gif clock.gif stretch.gif; do
   cp "$project_dir/static/appearance/cat/$file" "$backend/static/appearance/cat/$file"
+done
+mkdir -p "$backend/static/appearance/rain-cafe"
+for file in theme.json idle.png work.gif rest.gif sleep.gif pack.png docked.png notes.gif window.gif sip.gif stretch.gif; do
+  cp "$project_dir/static/appearance/rain-cafe/$file" "$backend/static/appearance/rain-cafe/$file"
 done
 if [ -n "$runtime_dir" ]; then
   /usr/bin/ditto "$runtime_dir" "$app/Contents/Resources/runtime"

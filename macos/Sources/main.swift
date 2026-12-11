@@ -155,7 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     private var starting = false
     private var grantCheckActive = false
     private var pendingDashboardPanel: String?
-    private var requestedPetPoses: [String: String] = [:]
+    private var requestedPet: ServiceBridge.Appearance.Pet?
     private var petArtworkTask: Task<Void, Never>?
     private var generation = 0
 
@@ -439,25 +439,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
         if model.colorMode != mode { model.colorMode = mode }
         let palettes = value?.palette.colors?.mapValues { PetPalette(surface: $0.surface, text: $0.text, accent: $0.accent) } ?? [:]
         if model.palettes != palettes { model.palettes = palettes }
-        let poses = value?.pet.poses ?? [:]
-        guard poses != requestedPetPoses else { return }
-        requestedPetPoses = poses
+        let pet = value?.pet
+        guard pet != requestedPet else { return }
+        requestedPet = pet
         petArtworkTask?.cancel()
-        model.skin = nil
-        guard let client, poses["idle"] != nil else { return }
+        guard let client, let poses = pet?.poses, poses["idle"] != nil else {
+            model.skin = nil
+            return
+        }
+        let variants = pet?.variants ?? [:]
         petArtworkTask = Task {
-            var artwork: [String: PetRaster] = [:]
             var images: [String: PetRaster] = [:]
-            for (pose, path) in poses {
+            let paths = Set(Array(poses.values) + variants.values.flatMap { $0 })
+            for path in paths {
                 guard !Task.isCancelled else { return }
-                if images[path] == nil, let data = try? await client.appearanceAsset(path) {
+                if let data = try? await client.appearanceAsset(path) {
                     images[path] = PetRaster(data: data, animated: path.hasSuffix(".gif"))
                 }
-                artwork[pose] = images[path]
             }
-            guard !Task.isCancelled, requestedPetPoses == poses else { return }
-            if artwork["idle"] != nil { model.skin = PetSkin(poses: artwork) }
-            else { requestedPetPoses = [:] }
+            guard !Task.isCancelled, requestedPet == pet else { return }
+            let artwork = poses.compactMapValues { images[$0] }
+            if artwork["idle"] != nil {
+                model.skin = PetSkin(poses: artwork, variants: variants.mapValues { $0.compactMap { images[$0] } })
+            } else {
+                model.skin = nil
+                requestedPet = nil
+            }
         }
     }
 

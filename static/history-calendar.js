@@ -785,6 +785,7 @@ window.hourlyAppearance.connect = function (authHeaders, currentCsrf) {
   const themeControl = get("appearance-theme"), advanced = get("appearance-advanced");
   const opener = get("open-appearance"), liveDonkey = get("work-donkey"), liveImage = get("work-pet-image");
   const panel = get("appearance-preview"), previewImage = get("appearance-pet-image"), file = get("appearance-file");
+  const nextAction = get("appearance-next-action");
   const previewDonkey = liveDonkey.cloneNode(true);
   previewDonkey.removeAttribute("id");
   get("appearance-mascot").prepend(previewDonkey);
@@ -798,7 +799,10 @@ window.hourlyAppearance.connect = function (authHeaders, currentCsrf) {
   let selected, catalog, base, draft, loadPending = false, busy = false;
   let themes = [], pairedSelection = false;
   let migrationEpoch;
-  let mood = "idle", previewPose = "work";
+  // Use the same wall-clock slots as the Mac widget so both views rotate together.
+  const actionInterval = 8000;
+  const donkeyActions = { work: ["typing", "look", "notes"], rest: ["flower", "coffee", "phone", "stretch"] };
+  let mood = "idle", previewPose = "work", previewAction = 0;
   const messages = {
     unavailable: ["暂时无法读取外观。请确认本机服务已更新并运行。", "Appearance is unavailable. Check that the local service is up to date and running."],
     zip: ["请选择有效的 ZIP 主题包。", "Choose a valid ZIP theme pack."],
@@ -806,6 +810,7 @@ window.hourlyAppearance.connect = function (authHeaders, currentCsrf) {
     palette: ["配色需要完整的浅色和深色配置。", "The palette needs complete light and dark colors."],
     contrast: ["配色对比度太低。请提高文字、强调色和图表颜色的对比度。", "Increase the contrast of text, accent, and chart colors."],
     pet: ["桌宠需要一张待机 PNG，其他动作可用 PNG 或 GIF。", "A pet needs an idle PNG. Other actions can use PNG or GIF."],
+    variants: ["工作和休息各可添加 1–3 个不同素材。", "Work and rest can each have one to three distinct alternate images."],
     files: ["ZIP 中的素材和 theme.json 声明不一致。", "The ZIP files do not match theme.json."],
     image: ["素材无法读取，或尺寸、帧数超出限制。", "An image is invalid or exceeds the size or frame limits."],
     size: ["主题包最多 12 MiB，单张图最多 3 MiB。", "Theme packs are limited to 12 MiB, with 3 MiB per image."],
@@ -848,14 +853,26 @@ window.hourlyAppearance.connect = function (authHeaders, currentCsrf) {
 
   function raster(path) {
     if (typeof path !== "string") return null;
-    if (/^\/api\/appearance\/assets\/(cat|[a-f0-9]{64})\/[A-Za-z0-9_-]{1,48}\.(png|gif)$/.test(path)) return path;
+    if (/^\/api\/appearance\/assets\/(cat|rain-cafe|[a-f0-9]{64})\/[A-Za-z0-9_-]{1,48}\.(png|gif)$/.test(path)) return path;
     return window.hourlyOfflineAppearance && /^data:image\/(png|gif);base64,[A-Za-z0-9+/=]+$/.test(path) ? path : null;
   }
 
-  function mascot(svg, image, pet, pose) {
-    const idle = raster(pet?.poses?.idle), source = raster(pet?.poses?.[pose]) || idle;
+  function actions(pet, pose) {
+    return [pet?.poses?.[pose], ...(pet?.variants?.[pose] || [])].map(raster).filter(Boolean);
+  }
+
+  function hasAlternates(pet, pose) {
+    return pet?.poses ? (pet.variants?.[pose]?.length || 0) > 0 : Boolean(donkeyActions[pose]);
+  }
+
+  function mascot(svg, image, pet, pose, index = 0) {
+    const idle = raster(pet?.poses?.idle), choices = actions(pet, pose);
+    const source = choices.length ? choices[index % choices.length] : idle;
     const animated = source?.endsWith(".gif") || source?.startsWith("data:image/gif;");
     const path = animated && reduceMotion.matches ? idle : source;
+    const vectorActions = donkeyActions[pose];
+    const vectorAction = vectorActions ? vectorActions[index % vectorActions.length] : "";
+    if (svg.dataset.action !== vectorAction) svg.dataset.action = vectorAction;
     svg.dataset.mood = { docked: "neutral", idle: "neutral" }[pose] || pose;
     svg.dataset.active = String(pose === "work");
     image.dataset.docked = String(pose === "docked");
@@ -881,7 +898,12 @@ window.hourlyAppearance.connect = function (authHeaders, currentCsrf) {
     const mode = selected.selection.mode || window.hourlyTheme.current();
     if (selected.selection.mode) window.hourlyTheme.applyShared(mode);
     root.toggleAttribute("data-custom-palette", paint(root, selected.palette, mode));
-    mascot(liveDonkey, liveImage, selected.pet, mood);
+    renderLivePet();
+  }
+
+  function renderLivePet() {
+    if (!selected) return;
+    mascot(liveDonkey, liveImage, selected.pet, mood, reduceMotion.matches ? 0 : Math.floor(Date.now() / actionInterval));
   }
 
   function localizedName(item) {
@@ -895,7 +917,8 @@ window.hourlyAppearance.connect = function (authHeaders, currentCsrf) {
     panel.dataset.scheme = scheme(draft.mode);
     paint(panel, palette, draft.mode);
     previewDonkey.setAttribute("viewBox", previewPose === "docked" ? "48 0 82 78" : "0 0 150 78");
-    mascot(previewDonkey, previewImage, pet, previewPose);
+    nextAction.hidden = reduceMotion.matches || !hasAlternates(pet, previewPose);
+    mascot(previewDonkey, previewImage, pet, previewPose, reduceMotion.matches ? 0 : previewAction);
     const credit = get("appearance-credit");
     credit.textContent = [palette, pet].map(item => [item?.author, item?.license].filter(Boolean).join(" · "))
       .filter((value, index, items) => value && items.indexOf(value) === index).join(" / ");
@@ -910,9 +933,11 @@ window.hourlyAppearance.connect = function (authHeaders, currentCsrf) {
     }
     themes = [
       { id: "donkey", palette: "original", pet: "donkey", name: "Donkey Hours", name_zh: "小驴想下班" },
-      { id: "cat", palette: "sea-glass", pet: "cat", ...catalog.pets.cat },
-      ...Object.keys(catalog.palettes).filter(id => id in catalog.pets).map(id => ({ id, palette: id, pet: id, ...catalog.pets[id] })),
+      ...Object.keys(catalog.palettes).filter(id => id in catalog.pets).map(id => ({ id, palette: id, pet: id, ...catalog.palettes[id] })),
     ];
+    if (catalog.palettes["sea-glass"] && catalog.pets.cat) {
+      themes.splice(1, 0, { id: "cat", palette: "sea-glass", pet: "cat", ...catalog.pets.cat });
+    }
     const custom = new Option(localized("自定义搭配", "Custom mix"), "");
     custom.disabled = true;
     themeControl.replaceChildren(...themes.map(theme => new Option(localizedName(theme), theme.id)), custom);
@@ -983,6 +1008,7 @@ window.hourlyAppearance.connect = function (authHeaders, currentCsrf) {
     pairedSelection = false;
     advanced.open = false;
     previewPose = "work";
+    previewAction = 0;
     positions.forEach(button => button.setAttribute("aria-pressed", String(button.dataset.petPose === previewPose)));
     setMessage("error");
     setMessage("message");
@@ -994,6 +1020,7 @@ window.hourlyAppearance.connect = function (authHeaders, currentCsrf) {
     const theme = themes.find(item => item.id === themeControl.value);
     if (!draft || busy || !theme) return;
     pairedSelection = true;
+    previewAction = 0;
     controls.palette.value = draft.palette = theme.palette;
     controls.pet.value = draft.pet = theme.pet;
     renderPreview();
@@ -1002,6 +1029,7 @@ window.hourlyAppearance.connect = function (authHeaders, currentCsrf) {
     control.addEventListener("change", () => {
       if (!draft || busy) return;
       if (key !== "mode") pairedSelection = false;
+      if (key === "pet") previewAction = 0;
       draft[key] = control.value;
       renderPreview();
     });
@@ -1009,10 +1037,12 @@ window.hourlyAppearance.connect = function (authHeaders, currentCsrf) {
   for (const button of positions) {
     button.addEventListener("click", () => {
       previewPose = button.dataset.petPose;
+      previewAction = 0;
       positions.forEach(item => item.setAttribute("aria-pressed", String(item === button)));
       renderPreview();
     });
   }
+  nextAction.addEventListener("click", () => { previewAction++; renderPreview(); });
   get("appearance-apply").addEventListener("click", async () => {
     if (busy || !draft) return;
     const patch = Object.fromEntries(Object.entries(draft).filter(([key, value]) => value !== base[key]));
@@ -1045,6 +1075,7 @@ window.hourlyAppearance.connect = function (authHeaders, currentCsrf) {
       updateDraftBase(value);
       if (catalog.palettes[value.imported]) draft.palette = value.imported;
       if (catalog.pets[value.imported]) draft.pet = value.imported;
+      previewAction = 0;
       pairedSelection = Boolean(catalog.palettes[value.imported] && catalog.pets[value.imported]);
       if (!pairedSelection) advanced.open = true;
       updateOptions();
@@ -1054,6 +1085,10 @@ window.hourlyAppearance.connect = function (authHeaders, currentCsrf) {
   });
 
   function redraw() { renderLive(); if (dialog.open) renderPreview(); }
+  setInterval(() => {
+    if (!document.hidden && !reduceMotion.matches && selected && hasAlternates(selected.pet, mood)) renderLivePet();
+  }, 500);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) renderLivePet(); });
   for (const media of [prefersDark, reduceMotion]) {
     if (media.addEventListener) media.addEventListener("change", redraw);
     else media.addListener(redraw);

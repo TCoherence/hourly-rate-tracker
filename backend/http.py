@@ -128,15 +128,21 @@ def handler_for(app):
             if path.path == "/api/appearance/example.zip":
                 try:
                     return self.reply(200, example_zip(), "application/zip", "office-cat-theme.zip")
-                except OSError:
+                except (OSError, ValueError):
                     return self.reply(503, {"error": "invalid_file"})
-            asset = re.fullmatch(r"/api/appearance/assets/(cat|[a-f0-9]{64})/([A-Za-z0-9_-]{1,48}\.(png|gif))", path.path)
+            asset = re.fullmatch(r"/api/appearance/assets/(cat|rain-cafe|[a-f0-9]{64})/([A-Za-z0-9_-]{1,48}\.(png|gif))", path.path)
             if asset:
                 ident, name, extension = asset.groups()
                 try:
-                    return self.reply(200, app.appearance.asset(ident, name), f"image/{extension}")
+                    data = app.appearance.asset(ident, name)
                 except (OSError, PackError):
                     return self.reply(404, {"error": "invalid_file"})
+                try:
+                    return self.reply(200, data, f"image/{extension}")
+                except (BrokenPipeError, ConnectionResetError):
+                    # Switching actions can cancel the previous image fetch.
+                    self.close_connection = True
+                    return
             if path.path == "/api/autostart":
                 return self.reply(200, LoginItem(app.store.path, self.server.server_address[1]).status())
             if path.path == "/api/manual-entries":

@@ -24,22 +24,18 @@ MAX_IMAGE_BYTES = 3 * 1024 * 1024
 MAX_PACKS = 32
 MODES = ("system", "light", "dark")
 POSES = ("idle", "work", "rest", "sleep", "pack", "docked")
+VARIANT_POSES = {"work", "rest"}
+MAX_VARIANTS = 3
 COLOR_KEYS = ("background", "surface", "text", "accent", "hours", "rate")
 HEX_COLOR = re.compile(r"#[0-9a-fA-F]{6}\Z")
 FILE_NAME = re.compile(r"[A-Za-z0-9_-]{1,48}\.(png|gif)\Z")
 PACK_ID = re.compile(r"[a-f0-9]{64}\Z")
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
-CAT_DIR = ROOT / "static" / "appearance" / "cat"
-CAT_FILES = {"idle": "idle.png", "work": "work.gif", "rest": "rest.gif",
-             "sleep": "sleep.gif", "pack": "pack.png", "docked": "docked.png"}
-PALETTES = {
-    "original": {"name": "Original", "name_zh": "原版暖色"},
-    "sea-glass": {"name": "Sea Glass", "name_zh": "海盐玻璃", "colors": {
-        "light": dict(zip(COLOR_KEYS, ("#ecf4f4", "#f9fdfd", "#173339", "#176568", "#18727b", "#654d94"))) |
-                 {"heatmap": ["#e0eeed", "#b1ded8", "#7ac3bd", "#3b9b96", "#1a6968"]},
-        "dark": dict(zip(COLOR_KEYS, ("#14282c", "#1d3438", "#e3f3f1", "#90ded3", "#8ee0d5", "#c9b7f3"))) |
-                {"heatmap": ["#293b3b", "#305a57", "#3d8580", "#54afa9", "#89dfd3"]},
-    }},
+ASSET_DIR = ROOT / "static" / "appearance"
+CAT_DIR = ASSET_DIR / "cat"
+BUILTIN_PACKS = {
+    "cat": ("sea-glass", {"name": "Sea Glass", "name_zh": "海盐玻璃"}, {"name": "Office Cat", "name_zh": "办公室猫"}),
+    "rain-cafe": ("rain-cafe", {"name": "Rainy Café", "name_zh": "雨天咖啡馆"}, {"name": "Raincoat Donkey", "name_zh": "雨衣小驴"}),
 }
 
 
@@ -96,7 +92,7 @@ def _palette(value):
 
 def _manifest(value):
     if (not isinstance(value, dict) or type(value.get("version")) is not int or value["version"] != 1
-            or set(value) - {"version", "name", "name_zh", "author", "license", "palette", "pet"}
+            or set(value) - {"version", "name", "name_zh", "author", "license", "palette", "pet", "variants"}
             or not ({"palette", "pet"} & value.keys())):
         raise PackError("manifest")
     for key, limit in (("name", 64), ("name_zh", 64), ("author", 100), ("license", 100)):
@@ -115,7 +111,24 @@ def _manifest(value):
                 or not poses["idle"].endswith(".png")
                 or ("docked" in poses and not poses["docked"].endswith(".png"))):
             raise PackError("pet")
+    if "variants" in value:
+        variants = value["variants"]
+        poses = value.get("pet", {})
+        if not isinstance(variants, dict) or set(variants) - VARIANT_POSES or set(variants) - poses.keys():
+            raise PackError("variants")
+        for pose, names in variants.items():
+            if (not isinstance(names, list) or not 1 <= len(names) <= MAX_VARIANTS
+                    or any(not isinstance(name, str) or not FILE_NAME.fullmatch(name) for name in names)
+                    or len(set(names)) != len(names) or poses[pose] in names):
+                raise PackError("variants")
     return value
+
+
+def _artwork_names(manifest):
+    names = set(manifest.get("pet", {}).values())
+    for variants in manifest.get("variants", {}).values():
+        names.update(variants)
+    return names
 
 
 def _dimensions(width, height):
@@ -238,7 +251,7 @@ def _unpack(raw):
                 raise PackError("manifest")
             manifest_path = manifests[0]
             manifest = _manifest(_json_bytes(archive.read(files[manifest_path])))
-            assets = {manifest_path.parent / name for name in manifest.get("pet", {}).values()}
+            assets = {manifest_path.parent / name for name in _artwork_names(manifest)}
             notes = {manifest_path.parent / name for name in ("LICENSE", "LICENSE.txt", "README.md")}
             if files.keys() - notes != assets | {manifest_path}:
                 raise PackError("files")
@@ -258,10 +271,11 @@ def _unpack(raw):
 
 def example_zip():
     output = BytesIO()
+    manifest = _manifest(_json_bytes((CAT_DIR / "theme.json").read_bytes()))
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.write(CAT_DIR / "theme.json", "theme.json")
         archive.write(ROOT / "LICENSE", "LICENSE")
-        for name in CAT_FILES.values():
+        for name in sorted(_artwork_names(manifest)):
             archive.write(CAT_DIR / name, name)
     return output.getvalue()
 
@@ -273,6 +287,12 @@ class Appearance:
         self.path = self.directory / "appearance.json"
         self.lock = threading.RLock()
         self.packs = {}
+        self.builtins = {}
+        for ident in BUILTIN_PACKS:
+            try:
+                self.builtins[ident] = _manifest(_json_bytes((ASSET_DIR / ident / "theme.json").read_bytes()))
+            except (ValueError, OSError, RecursionError):
+                continue
         self.epoch = uuid.uuid4().hex
         self.revision = 0
         if self._private_root():
@@ -304,19 +324,28 @@ class Appearance:
         return stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o700
 
     @staticmethod
-    def _pet(ident, meta, poses):
-        return {**meta, "poses": {pose: f"/api/appearance/assets/{ident}/{name}" for pose, name in poses.items()}}
+    def _pet(ident, meta, manifest):
+        prefix = f"/api/appearance/assets/{ident}/"
+        result = {**meta, "poses": {pose: prefix + name for pose, name in manifest["pet"].items()}}
+        if manifest.get("variants"):
+            result["variants"] = {pose: [prefix + name for name in names] for pose, names in manifest["variants"].items()}
+        return result
 
     def _options(self):
-        palettes = dict(PALETTES)
-        pets = {"donkey": {"name": "Donkey", "name_zh": "小驴"},
-                "cat": self._pet("cat", {"name": "Office Cat", "name_zh": "办公室猫"}, CAT_FILES)}
+        palettes = {"original": {"name": "Original", "name_zh": "原版暖色"}}
+        pets = {"donkey": {"name": "Donkey", "name_zh": "小驴"}}
+        for ident, manifest in self.builtins.items():
+            palette, palette_name, pet_name = BUILTIN_PACKS[ident]
+            if "palette" in manifest:
+                palettes[palette] = {**palette_name, "colors": manifest["palette"]}
+            if "pet" in manifest:
+                pets[ident] = self._pet(ident, pet_name, manifest)
         for ident, manifest in self.packs.items():
             meta = {key: manifest[key] for key in ("name", "name_zh", "author", "license") if key in manifest}
             if "palette" in manifest:
                 palettes[ident] = {**meta, "colors": manifest["palette"]}
             if "pet" in manifest:
-                pets[ident] = self._pet(ident, meta, manifest["pet"])
+                pets[ident] = self._pet(ident, meta, manifest)
         return palettes, pets
 
     def snapshot(self, catalog=False):
@@ -373,11 +402,11 @@ class Appearance:
             return self.snapshot(catalog=True) | {"imported": ident}
 
     def asset(self, ident, name):
-        if ident == "cat" and name in CAT_FILES.values():
-            return (CAT_DIR / name).read_bytes()
+        if ident in self.builtins and name in _artwork_names(self.builtins[ident]):
+            return (ASSET_DIR / ident / name).read_bytes()
         with self.lock:
             manifest = self.packs.get(ident, {})
-            if name in manifest.get("pet", {}).values() and self._private_root():
+            if name in _artwork_names(manifest) and self._private_root():
                 folder = self.root / ident
                 if not folder.is_symlink():
                     return _read_private(folder / name, MAX_IMAGE_BYTES)

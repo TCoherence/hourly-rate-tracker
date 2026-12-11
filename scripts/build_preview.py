@@ -4,7 +4,6 @@ import json
 import tempfile
 
 from backend.application import Application
-from backend.appearance import CAT_FILES
 from scripts.build_frontend import ROOT, TARGET as BROWSER_BUNDLE, expected_bundle
 
 
@@ -26,9 +25,16 @@ def build():
                     "last_checked_at": None, "last_synced_at": None, "next_sync_at": None, "pending_count": 0}
                 snapshots[period] = data
             appearance = application.appearance.snapshot(catalog=True)
-            for pose, filename in CAT_FILES.items():
-                image = base64.b64encode(application.appearance.asset("cat", filename)).decode("ascii")
-                appearance["pets"]["cat"]["poses"][pose] = f"data:image/{filename.rsplit('.', 1)[1]};base64,{image}"
+            def embed(url):
+                _, ident, filename = url.rsplit("/", 2)
+                image = base64.b64encode(application.appearance.asset(ident, filename)).decode("ascii")
+                return f"data:image/{filename.rsplit('.', 1)[1]};base64,{image}"
+
+            for pet in appearance["pets"].values():
+                if "poses" in pet:
+                    pet["poses"] = {pose: embed(url) for pose, url in pet["poses"].items()}
+                if "variants" in pet:
+                    pet["variants"] = {pose: [embed(url) for url in urls] for pose, urls in pet["variants"].items()}
         finally:
             application.close()
     payload = json.dumps(snapshots, ensure_ascii=False, separators=(",", ":")).replace("<", "\\u003c")

@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "name": "Rainy Café",
+  "name_zh": "雨天咖啡馆",
+  "author": "Donkey Hours",
+  "license": "MIT",
+  "palette": {
+    "light": {
+      "background": "#f8efe7",
+      "surface": "#fff9f1",
+      "text": "#3a2c38",
+      "accent": "#8d472e",
+      "hours": "#945236",
+      "rate": "#57698d",
+      "heatmap": [
+        "#f6e7d9",
+        "#ebc9ad",
+        "#d99f7b",
+        "#bc7055",
+        "#90492f"
+      ]
+    },
+    "dark": {
+      "background": "#241d29",
+      "surface": "#312632",
+      "text": "#f5e5da",
+      "accent": "#f3b18a",
+      "hours": "#f3b18a",
+      "rate": "#a8c6e3",
+      "heatmap": [
+        "#3e303d",
+        "#684758",
+        "#a16a69",
+        "#d6967c",
+        "#f4bea0"
+      ]
+    }
+  },
+  "pet": {
+    "idle": "idle.png",
+    "work": "work.gif",
+    "rest": "rest.gif",
+    "sleep": "sleep.gif",
+    "pack": "pack.png",
+    "docked": "docked.png"
+  },
+  "variants": {
+    "work": [
+      "notes.gif",
+      "window.gif"
+    ],
+    "rest": [
+      "sip.gif",
+      "stretch.gif"
+    ]
+  }
+}

@@ -46,31 +46,40 @@
 .period-comparison-prior{margin:7px 0 0;font-size:12px;color:var(--ink)}
 .period-comparison-detail{margin:4px 0 0;font-size:10px;color:var(--text-secondary);line-height:1.6}
 .work-donkey{width:158px;height:82px;flex:none;overflow:visible}
-.donkey-face-work,.donkey-face-rest,.donkey-face-sleep,.donkey-work-props,.donkey-work-worry,.donkey-rest-props,.donkey-rest-coffee,.donkey-rest-phone,.donkey-sleep-props{display:none}
+.donkey-face-work,.donkey-face-rest,.donkey-face-sleep,.donkey-work-props,.donkey-work-worry,.donkey-work-notes,.donkey-rest-props,.donkey-rest-coffee,.donkey-rest-phone,.donkey-rest-stretch,.donkey-sleep-props{display:none}
 .work-donkey[data-mood="work"] .donkey-face-neutral,.work-donkey[data-mood="rest"] .donkey-face-neutral,.work-donkey[data-mood="sleep"] .donkey-face-neutral,.work-donkey[data-mood="sleep"] .donkey-table{display:none}
-.work-donkey[data-mood="work"] .donkey-face-work,.work-donkey[data-mood="work"] .donkey-work-props,.work-donkey[data-mood="work"] .donkey-work-worry,.work-donkey[data-mood="rest"] .donkey-face-rest,.work-donkey[data-mood="rest"] .donkey-rest-props,.work-donkey[data-mood="rest"] .donkey-rest-coffee,.work-donkey[data-mood="rest"] .donkey-rest-phone,.work-donkey[data-mood="sleep"] .donkey-face-sleep,.work-donkey[data-mood="sleep"] .donkey-sleep-props{display:inline}
+.work-donkey[data-mood="work"] .donkey-face-work,.work-donkey[data-mood="work"] .donkey-work-props,.work-donkey[data-mood="rest"] .donkey-face-rest,.work-donkey[data-mood="rest"] .donkey-rest-props,.work-donkey[data-mood="sleep"] .donkey-face-sleep,.work-donkey[data-mood="sleep"] .donkey-sleep-props{display:inline}
+.work-donkey[data-action="notes"] .donkey-work-props,
+.work-donkey[data-action="notes"] .donkey-hoof,
+.work-donkey[data-action="coffee"] .donkey-rest-props,
+.work-donkey[data-action="phone"] .donkey-rest-props,
+.work-donkey[data-action="stretch"] .donkey-rest-props,
+.work-donkey[data-action="stretch"] .donkey-hoof{display:none}
+.work-donkey[data-action="look"] .donkey-work-worry,
+.work-donkey[data-action="notes"] .donkey-work-notes,
+.work-donkey[data-action="coffee"] .donkey-rest-coffee,
+.work-donkey[data-action="phone"] .donkey-rest-phone,
+.work-donkey[data-action="stretch"] .donkey-rest-stretch{display:inline}
 .work-donkey .donkey-bob,.work-donkey .donkey-hoof,.work-donkey .donkey-steam{transform-box:fill-box;transform-origin:center}
 .work-donkey[data-active="true"] .donkey-bob{animation:donkey-bob 1.4s ease-in-out infinite}
 .work-donkey[data-active="true"] .donkey-hoof{animation:donkey-type .55s ease-in-out infinite alternate}
 .work-donkey[data-active="true"] .donkey-steam{animation:donkey-steam 2s ease-in-out infinite}
-.work-donkey[data-mood="work"] g.donkey-face-work{animation:donkey-glance 18s ease-in-out infinite}
-.work-donkey[data-mood="work"] .donkey-work-worry{animation:donkey-worry 18s ease-in-out infinite}
-.work-donkey[data-mood="rest"] .donkey-rest-props{animation:donkey-rest-flower 18s ease-in-out infinite}
-.work-donkey[data-mood="rest"] .donkey-rest-coffee{animation:donkey-rest-coffee 18s ease-in-out infinite}
-.work-donkey[data-mood="rest"] .donkey-rest-phone{animation:donkey-rest-phone 18s ease-in-out infinite}
+.work-donkey[data-action="look"] g.donkey-face-work{animation:donkey-glance 4s ease-in-out infinite}
+.work-donkey[data-action="look"] .donkey-work-worry{animation:donkey-worry 4s ease-in-out infinite}
+.work-donkey[data-action="notes"] .donkey-pencil{animation:donkey-pencil .55s ease-in-out infinite alternate}
+.work-donkey[data-action="stretch"] .donkey-stretch-hoof{animation:donkey-stretch 2s ease-in-out infinite alternate}
 .work-donkey[data-mood="rest"] .donkey-sparkle{transform-box:fill-box;transform-origin:center;animation:donkey-sparkle 2.4s ease-in-out infinite}
 .work-donkey[data-mood="sleep"] .donkey-bob{animation:donkey-breathe 3s ease-in-out infinite}
 @keyframes donkey-bob{0%,100%{transform:translateY(0) rotate(-1deg)}50%{transform:translateY(-2px) rotate(1deg)}}
 @keyframes donkey-type{from{transform:translateY(0) rotate(-5deg)}to{transform:translateY(3px) rotate(8deg)}}
 @keyframes donkey-steam{0%,100%{opacity:.25;transform:translateY(2px)}50%{opacity:.8;transform:translateY(-2px)}}
 @keyframes donkey-sparkle{0%,100%{opacity:.8;transform:scale(.94)}50%{opacity:1;transform:scale(1.07)}}
-@keyframes donkey-glance{0%,48%,73%,100%{transform:translateX(0)}51%,55%{transform:translateX(-2px)}60%,64%{transform:translateX(2px)}}
-@keyframes donkey-worry{0%,80%,96%,100%{opacity:0}84%,92%{opacity:1}}
-@keyframes donkey-rest-flower{0%,30%,100%{opacity:1}34%,96%{opacity:0}}
-@keyframes donkey-rest-coffee{0%,30%,68%,100%{opacity:0}34%,63%{opacity:1}}
-@keyframes donkey-rest-phone{0%,63%,100%{opacity:0}68%,96%{opacity:1}}
+@keyframes donkey-glance{0%,100%{transform:translateX(0)}25%{transform:translateX(-2px)}65%{transform:translateX(2px)}}
+@keyframes donkey-worry{0%,40%,100%{opacity:0}67%,83%{opacity:1}}
+@keyframes donkey-pencil{from{transform:translateY(0)}to{transform:translateY(2px)}}
+@keyframes donkey-stretch{from{transform:translateY(1px)}to{transform:translateY(-4px)}}
 @keyframes donkey-breathe{0%,100%{transform:translateY(0)}50%{transform:translateY(-1.5px)}}
-@media(prefers-reduced-motion:reduce){.work-donkey *{animation:none!important}.work-donkey .donkey-work-worry,.work-donkey .donkey-rest-coffee,.work-donkey .donkey-rest-phone{display:none!important}}
+@media(prefers-reduced-motion:reduce){.work-donkey *{animation:none!important}}
 .tracking-control-kicker{display:block;margin-bottom:6px;color:var(--eyebrow);font-size:10px;font-weight:650;letter-spacing:.08em}
 .tracking-control-copy strong{display:block;color:var(--ink);font-size:17px;font-weight:650;line-height:1.4}
 .tracking-control-copy p{margin:5px 0 0;color:var(--text-secondary);font-size:12px;line-height:1.6}
@@ -331,6 +340,7 @@ html[data-privacy-ready="false"]:is([data-privacy-numbers="hidden"],[data-privac
 }
 .appearance-poses button:hover, .appearance-poses button[aria-pressed="true"] { background: var(--hover); color: var(--ink); }
 .appearance-poses button[aria-pressed="true"] { border-color: var(--line); }
+.appearance-poses #appearance-next-action { border-color: var(--line); }
 .appearance-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .appearance-advanced { border-top: 1px solid var(--line); margin-bottom: 14px; }
 .appearance-advanced summary { color: var(--text-secondary); cursor: pointer; padding-top: 11px; font-size: 11px; }
