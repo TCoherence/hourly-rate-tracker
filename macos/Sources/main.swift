@@ -156,6 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     private var grantCheckActive = false
     private var pendingDashboardPanel: String?
     private var requestedPet: ServiceBridge.Appearance.Pet?
+    private var petMotion: ServiceBridge.Appearance.Motion?
     private var serviceWarning: NSMenuItem?
     private var artworkRetryAfter: Date?
     private var petArtworkTask: Task<Void, Never>?
@@ -447,6 +448,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
     }
 
     private func applyAppearance(_ value: ServiceBridge.Appearance?) {
+        if value?.motion != petMotion {
+            petMotion = value?.motion
+            let seconds = petMotion?.intervalSeconds ?? 8
+            model.actionInterval = [4, 8, 16, 32].contains(seconds) ? Double(seconds) : 8
+            if petMotion?.enabled == false { model.workStage = nil }
+            // Ask the service to apply the new thresholds to the cached workday.
+            if model.status == .recording { refresh() }
+        }
         let mode: ColorScheme? = switch value?.selection.mode {
         case "light": .light
         case "dark": .dark
@@ -642,7 +651,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, WKNavi
             guard let value, value.isFinite else { return nil }
             return "\(settings.currency) \(String(format: "%.2f", value)) \(L("/ 小时", "/ hr"))"
         }
-        let stage = model.status == .recording ? data.summary.petStage : nil
+        let stage = model.status == .recording && petMotion?.enabled != false ? data.summary.petStage : nil
         if model.workStage != stage { model.workStage = stage }
         model.actualRate = rate(data.summary.actualRate)
         model.theoreticalRate = rate(data.summary.theoreticalRate)

@@ -1,5 +1,11 @@
 /* Dashboard strings. Only known application text is translated. */
 if (window.hourlyI18n) window.hourlyI18n.register({
+  "请重新读取当天的修改记录。": "Reload the edit history for this day.",
+  "这个版本已不可用，请重新打开工作历史。": "This version is no longer available. Reopen Work History.",
+  "此版本的时区与当前设置不同，暂时无法恢复。": "This version uses a different time zone. Switch back to that zone to restore.",
+  "请先暂停计时，或等自动计时结束后再恢复今天的版本。": "Pause tracking or wait for it to stop before restoring today's edits.",
+  "此版本包含今天尚未结束的时段，请明天再恢复。": "This version covers time that has not elapsed yet. Restore it tomorrow.",
+  "原先的未知时段已变化，请核对当天记录后手动修正。": "This gap has changed. Review the day's records and correct them manually.",
   "显示或隐藏会同步到所有已连接界面。": "Showing or hiding applies to all connected views.",
   "当前浏览器有效期至 ": "This browser is authorized until ",
   "。延长从现在起至少保留 14 天；不会影响后台计时。": ". Extending keeps access for at least 14 days from now and does not affect tracking.",

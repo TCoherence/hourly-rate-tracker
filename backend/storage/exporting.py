@@ -6,7 +6,7 @@ import io
 from itertools import chain
 import json
 import math
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from backend.domain.core import calendar_month
 from backend.domain.holidays import day_kind, preset_holidays
@@ -116,7 +116,7 @@ def validate_backup(payload, directory=None):
     VPN verification is deliberately not restored on a different machine;
     callers pause collection until the user chooses to enable it again.
     """
-    from backend.storage.store import _manual_date, _manual_minute, validate_settings
+    from backend.storage.store import HISTORY_LIMIT, _manual_date, _manual_minute, validate_settings
 
     def fail():
         raise ValueError("备份格式无效或包含不受支持的数据")
@@ -133,7 +133,9 @@ def validate_backup(payload, directory=None):
 
     required = {"format", "version", "exported_at", "settings", "observations", "sleep_intervals",
                 "manual_entries", "manual_override_backups", "metadata"}
-    if not isinstance(payload, dict) or set(payload) != required or payload["format"] != "hourly-rate-backup" or type(payload["version"]) is not int or payload["version"] != 1:
+    if (not isinstance(payload, dict) or set(payload) - {"manual_history"} != required
+            or payload["format"] != "hourly-rate-backup" or type(payload["version"]) is not int
+            or payload["version"] != 1):
         fail()
     try:
         exported = datetime.fromisoformat(payload["exported_at"])
@@ -177,7 +179,7 @@ def validate_backup(payload, directory=None):
             if _manual_minute(span["end"], end=True) <= _manual_minute(span["start"]):
                 fail()
 
-    def valid_entries(entries, backup=False):
+    def valid_entries(entries, backup=False, zone=zone):
         found = {}
         for entry in entries:
             if not isinstance(entry, dict) or entry.get("kind") not in ("daily_total", "intervals", "intervals_override"):
@@ -249,6 +251,37 @@ def validate_backup(payload, directory=None):
     backups = valid_entries(payload["manual_override_backups"], backup=True)
     if any(day not in entries or entries[day]["kind"] != "intervals_override" for day in backups):
         fail()
+    # The optional v1 extension also covers dates whose current entry has
+    # been deleted. A version's local cutoff belongs to its original zone.
+    history = payload.get("manual_history", {})
+    if not isinstance(history, dict) or len(history) > 3_000_000:
+        fail()
+    history_ids = set()
+    fields = {"id", "changed_at", "timezone", "action", "entry", "backup"}
+    for day, changes in history.items():
+        if _manual_date(day) == date.max or not isinstance(changes, list) or not 1 <= len(changes) <= HISTORY_LIMIT:
+            fail()
+        for change in changes:
+            if not isinstance(change, dict) or set(change) != fields:
+                fail()
+            ident, name = change["id"], change["timezone"]
+            if (not isinstance(ident, str) or len(ident) != 32 or ident in history_ids
+                    or any(c not in "0123456789abcdef" for c in ident)
+                    or change["action"] not in ("save", "delete", "confirm", "unconfirm", "restore")
+                    or not isinstance(name, str) or not 1 <= len(name) <= 80):
+                fail()
+            history_ids.add(ident)
+            timestamp(change["changed_at"])
+            try:
+                original_zone = ZoneInfo(name)
+            except (ZoneInfoNotFoundError, ValueError):
+                fail()
+            entry, backup = change["entry"], change["backup"]
+            if entry is not None and day not in valid_entries([entry], zone=original_zone):
+                fail()
+            if backup is not None and (entry is None or entry["kind"] != "intervals_override"
+                                       or day not in valid_entries([backup], backup=True, zone=original_zone)):
+                fail()
     meta = payload["metadata"]
     if not isinstance(meta, dict) or any(key not in ("published_seq", "last_synced_at") and not key.startswith("verification:") for key in meta):
         fail()
@@ -259,4 +292,5 @@ def validate_backup(payload, directory=None):
     return {"settings": settings, "observations": payload["observations"],
             "sleep_intervals": payload["sleep_intervals"], "manual_entries": payload["manual_entries"],
             "manual_override_backups": payload["manual_override_backups"],
+            **({"manual_history": history} if "manual_history" in payload else {}),
             "metadata": {"published_seq": published, "last_synced_at": meta.get("last_synced_at")}}

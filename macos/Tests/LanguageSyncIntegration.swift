@@ -120,7 +120,7 @@ import WebKit
         guard try await view.evaluateJavaScript(ready) as? Bool == true else { throw Failure.timeout }
         _ = try await view.evaluateJavaScript("""
           if (document.getElementById('appearance-advanced').open) throw new Error('Individual controls should start collapsed');
-          for (const [name, value] of Object.entries({theme:'cat',mode:'dark'})) {
+          for (const [name, value] of Object.entries({theme:'cat',mode:'dark',interval:'16',tired:'1.5',spent:'3'})) {
             const input = document.getElementById('appearance-' + name);
             input.value = value;
             input.dispatchEvent(new Event('change'));
@@ -135,6 +135,8 @@ import WebKit
         }
         let appearance = try await bridge.displayPreferences().appearance
         precondition(appearance?.pet.poses?["idle"] == "/api/appearance/assets/cat/idle.png")
+        precondition(appearance?.motion?.tiredAfter == 1.5 && appearance?.motion?.spentAfter == 3)
+        precondition(delegate.model.actionInterval == 16)
         precondition(delegate.model.skin?.poses["work"]?.animation != nil)
         precondition(delegate.model.skin?.poses["docked"]?.still != nil)
         for stage in ["ready", "tired", "spent"] {
@@ -143,6 +145,8 @@ import WebKit
         guard let skin = delegate.model.skin, let alternatives = skin.variants["work"], alternatives.count == 2 else { throw Failure.missingMenu }
         precondition(skin.image(for: "work", reduceMotion: false, at: 0)?.still === skin.poses["work"]?.still)
         precondition(skin.image(for: "work", reduceMotion: false, at: 8)?.still === alternatives[0].still)
+        precondition(skin.image(for: "work", reduceMotion: false, at: 8, interval: 16)?.still === skin.poses["work"]?.still)
+        precondition(skin.image(for: "work", reduceMotion: false, at: 16, interval: 16)?.still === alternatives[0].still)
         precondition(skin.image(for: "work", reduceMotion: false, at: 16)?.still === alternatives[1].still)
         precondition(skin.image(for: "work", reduceMotion: false, at: 24)?.still === skin.poses["work"]?.still)
         precondition(skin.image(for: "work", reduceMotion: true, at: 8)?.still === skin.poses["idle"]?.still)
@@ -191,6 +195,7 @@ import WebKit
         }
         precondition(delegate.model.palettes.isEmpty && delegate.model.skin?.poses["work"]?.animation != nil)
         let stored = try await bridge.displayPreferences().appearance
+        precondition(stored?.motion == appearance?.motion && delegate.model.actionInterval == 16)
         precondition(stored?.pet.poses?["idle"]?.range(of: #"/assets/[a-f0-9]{64}/idle\.png$"#, options: .regularExpression) != nil)
         for (id, firstAction, accent) in [
             ("rain-cafe", "notes", "#f3b18a"), ("jungle-monkey", "inbox", "#b4df78"),

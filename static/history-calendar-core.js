@@ -26,10 +26,10 @@
     "包含手动记录。": "Includes manual records.",
     "当天总工时 ": "Total work time: ",
     "，其中 VPN 原始记录 ": ", including raw VPN time: ",
-    "已使用手动总时长作为当天合计。": "The manual daily total is used. ",
-    "已使用手动修正时段作为当天合计。": "Manually corrected intervals determine the daily total. ",
-    "已合并手动时间段，重叠部分只计一次。": "Manual intervals are merged; overlaps count once. ",
-    "下方可添加手动记录。": "You can add manual records below. ",
+    "已使用手动总时长作为当天合计。": " The manual daily total is used. ",
+    "已使用手动修正时段作为当天合计。": " Manually corrected intervals determine the daily total. ",
+    "已合并手动时间段，重叠部分只计一次。": " Manual intervals are merged. Overlaps count once. ",
+    "下方可添加手动记录。": " You can add manual records below. ",
     " VPN 原始记录保留，可查看或恢复。": "Raw VPN records are preserved and can be viewed or restored."
 });
   // One scale is used by both the dashboard and the work-history calendar.

@@ -6,6 +6,7 @@ import json
 import hashlib
 import math
 import os
+import secrets
 from pathlib import Path
 import sqlite3
 import threading
@@ -18,6 +19,9 @@ from backend.tracking.vpn import UUID, LOCAL_STATUS_SCRIPT, validate_status_scri
 from backend.storage.timezone_detect import detect_system_timezone
 from backend.storage.legacy_compat import migrate_settings
 from backend.domain.holidays import validate_holiday_calendar, validate_holiday_overrides
+
+HISTORY_LIMIT = 20
+HISTORY_SCHEMA = "CREATE TABLE IF NOT EXISTS manual_history(date TEXT PRIMARY KEY, payload TEXT NOT NULL)"
 
 DEFAULTS = {"annual_salary": None, "salary_history": [], "currency": "USD", "timezone": "America/Los_Angeles",
             "theoretical_daily_hours": 8,
@@ -177,9 +181,9 @@ def _manual_minute(value, *, end=False):
     return hour * 60 + minute
 
 
-def _manual_revision(payload, timezone):
+def _manual_revision(payload, timezone, history=""):
     # A timezone change can give the very same wall-clock input a new meaning.
-    return hashlib.sha256((timezone + "\0" + payload).encode()).hexdigest()
+    return hashlib.sha256((timezone + "\0" + payload + "\0" + history).encode()).hexdigest()
 
 
 def _validate_manual_entries(entries, timezone, now=None):
@@ -335,6 +339,7 @@ class Store:
                 last_sample_ts REAL, abandoned INTEGER NOT NULL DEFAULT 0,
                 CHECK(end IS NULL OR end >= start));
         """)
+        self.db.execute(HISTORY_SCHEMA)
         if new_database:
             # Freeze the detected timezone for the lifetime of a new database.
             # Existing databases (including those without a saved settings row)
@@ -392,27 +397,95 @@ class Store:
         """Pair visible rows with tokens from the same read, including absence."""
         with self.lock:
             zone = self.settings()["timezone"]
-            rows = self.db.execute("SELECT date,payload FROM manual_entries ORDER BY date").fetchall()
-            return {"entries": [json.loads(payload) for _, payload in rows], "timezone": zone,
-                    "edit_revisions": {day: _manual_revision(payload, zone) for day, payload in rows},
+            # Include deleted days and history in the revision. A -> B -> A
+            # must not revive a stale editor from before those changes.
+            rows = self.db.execute("""
+                SELECT days.date, entry.payload, history.payload
+                FROM (SELECT date FROM manual_entries UNION SELECT date FROM manual_history) days
+                LEFT JOIN manual_entries entry USING(date)
+                LEFT JOIN manual_history history USING(date)
+                ORDER BY days.date""")
+            entries, revisions = [], {}
+            for day, payload, history in rows:
+                if payload:
+                    entries.append(json.loads(payload))
+                revisions[day] = _manual_revision(payload or "", zone, history or "")
+            return {"entries": entries, "timezone": zone, "edit_revisions": revisions,
                     "empty_edit_revision": _manual_revision("", zone)}
 
     def manual_revision(self, day):
         with self.lock:
-            row = self.db.execute("SELECT payload FROM manual_entries WHERE date=?", (day,)).fetchone()
-            return _manual_revision(row[0] if row else "", self.settings()["timezone"])
+            row, history = self.db.execute("""
+                SELECT (SELECT payload FROM manual_entries WHERE date=?),
+                       (SELECT payload FROM manual_history WHERE date=?)""", (day, day)).fetchone()
+            return _manual_revision(row or "", self.settings()["timezone"], history or "")
+
+    def manual_history(self, day):
+        with self.lock:
+            row = self.db.execute("SELECT payload FROM manual_history WHERE date=?", (day,)).fetchone()
+            return json.loads(row[0]) if row else []
+
+    def _manual_state(self, day):
+        # The undo target of a whole-day override belongs to that version too.
+        current, backup = self.db.execute("""
+            SELECT (SELECT payload FROM manual_entries WHERE date=?),
+                   (SELECT payload FROM manual_override_backups WHERE date=?)""", (day, day)).fetchone()
+        return {"entry": json.loads(current) if current else None,
+                "backup": json.loads(backup) if backup else None}
+
+    def _remember_change(self, day, before, action, zone, now):
+        """Called inside the same write transaction as the edit it records."""
+        if before == self._manual_state(day):
+            return
+        items = self.manual_history(day)
+        items.append({"id": secrets.token_hex(16), "changed_at": now, "timezone": zone,
+                      "action": action, **before})
+        self.db.execute("INSERT OR REPLACE INTO manual_history VALUES (?,?)",
+                        (day, json.dumps(items[-HISTORY_LIMIT:], ensure_ascii=False, allow_nan=False, separators=(",", ":"))))
+
+    def restore_manual_version(self, day, ident, revision, *, check, now):
+        """Restore the saved pair by ID, never a replacement submitted by the client."""
+        with self.lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            if revision != self.manual_revision(day):
+                raise ValueError("当天记录已发生变化，请重新读取后再修正")
+            item = next((v for v in self.manual_history(day) if v["id"] == ident), None)
+            if item is None:
+                raise ValueError("这个版本已不可用，请重新打开工作历史。")
+            zone = self.settings()["timezone"]
+            if item["timezone"] != zone:
+                raise ValueError("此版本的时区与当前设置不同，暂时无法恢复。")
+            before = self._manual_state(day)
+            for table, key in (("manual_entries", "entry"), ("manual_override_backups", "backup")):
+                if item[key] is None:
+                    self.db.execute(f"DELETE FROM {table} WHERE date=?", (day,))
+                else:
+                    self.db.execute(f"INSERT OR REPLACE INTO {table} VALUES (?,?)",
+                                    (day, json.dumps(item[key], ensure_ascii=False, allow_nan=False,
+                                                     sort_keys=True, separators=(",", ":"))))
+            self._remember_change(day, before, "restore", zone, now)
+            check(before["entry"], item["entry"])
+
+    def clear_manual_history(self, day, revision):
+        with self.lock, self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            if revision != self.manual_revision(day):
+                raise ValueError("当天记录已发生变化，请重新读取后再修正")
+            self.db.execute("DELETE FROM manual_history WHERE date=?", (day,))
 
     def save_manual_entries(self, entries, now=None, precommit=None):
+        now = time.time() if now is None else now
         with self.lock:
             with self.db:
                 self.db.execute("BEGIN IMMEDIATE")
                 zone = self.settings()["timezone"]
                 validated = _validate_manual_entries(entries, zone, now)
+                before = {e["date"]: self._manual_state(e["date"]) for e in validated}
                 for entry in validated:
                     old = self.db.execute("SELECT payload FROM manual_entries WHERE date=?", (entry["date"],)).fetchone()
                     previous = json.loads(old[0]) if old else None
                     revision = entry.pop("edit_revision", None)
-                    if revision is not None and revision != _manual_revision(old[0] if old else "", zone):
+                    if revision is not None and revision != self.manual_revision(entry["date"]):
                         raise ValueError("当天记录已发生变化，请重新读取后再修正")
                     # Local unknown resolutions are independent of the usual
                     # day editor and must survive subsequent manual saves.
@@ -453,6 +526,8 @@ class Store:
                     ON CONFLICT(date) DO UPDATE SET payload=excluded.payload
                     WHERE manual_entries.payload != excluded.payload
                 """, rows)
+                for day, old_state in before.items():
+                    self._remember_change(day, old_state, "save", zone, now)
                 if precommit is not None:
                     # Run under the SQLite transaction so a concurrent state
                     # change rolls back the manual entry and any backup row.
@@ -466,11 +541,11 @@ class Store:
                 self.db.execute("BEGIN IMMEDIATE")
                 if edit_revision is not None and edit_revision != self.manual_revision(day):
                     raise ValueError("当天记录已发生变化，请重新读取后再修正")
-                current = self.db.execute("SELECT payload FROM manual_entries WHERE date=?", (day,)).fetchone()
-                corrections = json.loads(current[0]).get("unknown_corrections", []) if current else []
-                backup = self.db.execute("SELECT payload FROM manual_override_backups WHERE date=?", (day,)).fetchone()
+                before = self._manual_state(day)
+                corrections = (before["entry"] or {}).get("unknown_corrections", [])
+                backup = before["backup"]
                 if backup:
-                    restored = json.loads(backup[0])
+                    restored = dict(backup)
                     # A separate correction may have been added or removed
                     # since the ordinary day-override backup was created.
                     restored.pop("unknown_corrections", None)
@@ -489,6 +564,7 @@ class Store:
                                     (json.dumps(preserved, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":")), day))
                 else:
                     self.db.execute("DELETE FROM manual_entries WHERE date=?", (day,))
+                self._remember_change(day, before, "delete", self.settings()["timezone"], time.time())
             return self.manual_entries()
 
     def set_unknown_corrections(self, day, corrections, precommit=None, *, edit_revision=None):
@@ -498,8 +574,9 @@ class Store:
             self.db.execute("BEGIN IMMEDIATE")
             if edit_revision is not None and edit_revision != self.manual_revision(day):
                 raise ValueError("当天记录已发生变化，请重新读取后再修正")
-            row = self.db.execute("SELECT payload FROM manual_entries WHERE date=?", (day,)).fetchone()
-            entry = json.loads(row[0]) if row else {"date": day, "kind": "intervals", "note": "", "intervals": []}
+            before = self._manual_state(day)
+            entry = dict(before["entry"]) if before["entry"] else {"date": day, "kind": "intervals", "note": "", "intervals": []}
+            action = "confirm" if len(corrections) > len(entry.get("unknown_corrections", [])) else "unconfirm"
             if entry["kind"] == "daily_total":
                 raise ValueError("当天使用每日总时长估算，请先撤销估算再修正未知时段")
             if corrections:
@@ -511,6 +588,7 @@ class Store:
             else:
                 payload = json.dumps(entry, ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":"))
                 self.db.execute("INSERT INTO manual_entries(date,payload) VALUES (?,?) ON CONFLICT(date) DO UPDATE SET payload=excluded.payload", (day, payload))
+            self._remember_change(day, before, action, self.settings()["timezone"], time.time())
             if precommit is not None:
                 precommit()
 
@@ -611,10 +689,13 @@ class Store:
                       self.db.execute("SELECT payload FROM manual_entries ORDER BY date")]
             backups = [json.loads(payload) for (payload,) in
                        self.db.execute("SELECT payload FROM manual_override_backups ORDER BY date")]
+            history = {day: json.loads(payload) for day, payload in
+                       self.db.execute("SELECT date,payload FROM manual_history ORDER BY date")}
             meta = {key: json.loads(value) for key, value in
                     self.db.execute("SELECT key,value FROM meta WHERE key != 'settings' ORDER BY key")}
             return {"settings": settings, "observations": observations, "sleep_intervals": sleeps,
-                    "manual_entries": manual, "manual_override_backups": backups, "metadata": meta}
+                    "manual_entries": manual, "manual_override_backups": backups, "metadata": meta,
+                    **({"manual_history": history} if history else {})}
 
     def restore_snapshot(self, snapshot):
         """Replace validated data atomically; open sleep events cannot cross restarts."""
@@ -626,6 +707,10 @@ class Store:
             self.db.execute("DELETE FROM sleep_intervals")
             self.db.execute("DELETE FROM manual_entries")
             self.db.execute("DELETE FROM manual_override_backups")
+            self.db.execute("DELETE FROM manual_history")
+            self.db.executemany("INSERT INTO manual_history VALUES (?,?)",
+                                [(day, json.dumps(items, ensure_ascii=False, allow_nan=False, separators=(",", ":")))
+                                 for day, items in snapshot.get("manual_history", {}).items()])
             self.db.execute("DELETE FROM meta")
             self.db.executemany("INSERT INTO observations(id,ts,state) VALUES(?,?,?)",
                                 [(s["id"], s["ts"], s["state"]) for s in snapshot["observations"]])

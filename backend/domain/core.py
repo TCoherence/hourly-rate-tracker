@@ -1164,11 +1164,11 @@ def calendar_month(samples, settings, first, now=None, manual_entries=None, slee
             for day in _dates(first, last)]
 
 
-def workday_stage(hours, standard):
+def workday_stage(hours, standard, *, tired_after=2, spent_after=4):
     """Today’s actual work only. Clients show the pose while recording."""
-    if hours >= standard + 4:
+    if hours >= standard + spent_after:
         return "spent"
-    if hours >= standard + 2:
+    if hours >= standard + tired_after:
         return "tired"
     if hours >= standard:
         return "ready"

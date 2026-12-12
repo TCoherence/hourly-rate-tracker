@@ -85,6 +85,7 @@ test("switching calendar language keeps hours and privacy intact", async () => {
   assert.match(c.details().textContent, /当天总工时/);
   c.language("en");
   assert.match(c.details().textContent, /Total work time/);
+  assert.match(c.details().textContent, /hours\. The manual daily total/);
   assert.doesNotMatch(c.details().textContent, /。/);
   assert.equal(c.day.small.textContent, "7.25h");
   c.change(false, true);

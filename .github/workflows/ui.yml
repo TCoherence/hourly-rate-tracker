@@ -1,0 +1,46 @@
+name: UI regression
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ui-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: python3 scripts/build_frontend.py --check
+      - run: node --test tests/*.cjs
+      - name: Run Chrome against a disposable local service
+        run: python3 -m scripts.check_ui
+
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build the local preview
+        run: ./macos/build-local.sh --output "$RUNNER_TEMP/preview"
+      - name: Check the floating pet
+        run: |
+          swiftc -module-cache-path "$TMPDIR/hourly-rate-swift-cache" \
+            macos/Sources/FloatingPet.swift macos/Tests/FloatingPetSmoke.swift \
+            -o "$RUNNER_TEMP/pet-smoke"
+          "$RUNNER_TEMP/pet-smoke"
+      - name: Check the native service bridge with a mock server
+        run: python3 -m unittest discover -s macos/Tests -p test_service_bridge.py -v

@@ -15,10 +15,10 @@ from zoneinfo import ZoneInfo
 
 from backend.appearance import Appearance
 from backend.browser_auth import BrowserGrants, write_private_json
-from backend.domain.core import summarize, calendar_month, history_day, unique_wall_timestamp
+from backend.domain.core import summarize, calendar_month, history_day, unique_wall_timestamp, workday_stage
 from backend.storage.binary_backup import restore_sqlite_file
 from backend.storage.exporting import serialize_backup, validate_backup
-from backend.storage.store import DEFAULTS, Store, _manual_minute
+from backend.storage.store import DEFAULTS, Store, _manual_date, _manual_minute
 from backend.tracking import vpn
 from backend.tracking.collector import Collector, iso
 from backend.tracking.power import PowerMonitor
@@ -260,6 +260,71 @@ class Application:
             self._invalidate_summary()
             return self.manual_entries()
 
+    def change_manual_history(self, body, *, clear=False):
+        """Only restore a server-owned snapshot, under the collector's lock."""
+        fields = {"date", "edit_revision"} if clear else {"date", "edit_revision", "id"}
+        if (not isinstance(body, dict) or set(body) != fields
+                or not all(isinstance(v, str) for v in body.values())
+                or not re.fullmatch(r"[0-9a-f]{64}", body["edit_revision"])
+                or (not clear and not re.fullmatch(r"[0-9a-f]{32}", body["id"]))):
+            raise ValueError("请重新读取当天的修改记录。")
+        with self.lock:
+            day = body["date"]
+            selected = _manual_date(day)
+            now = time.time()
+            settings = self.store.settings()
+            zone = ZoneInfo(settings["timezone"])
+            today = datetime.fromtimestamp(now, zone).date()
+            if selected > today:
+                raise ValueError("请选择今天或过去的日期")
+            if clear:
+                self.store.clear_manual_history(day, body["edit_revision"])
+            else:
+                def check(previous, restored):
+                    current = time.time()
+                    if selected == today:
+                        active = self.collector.active_tracking(current, settings)
+                        if not self.collector.can_add_manual_tail(current, settings, active):
+                            raise ValueError("请先暂停计时，或等自动计时结束后再恢复今天的版本。")
+                        if restored and (restored["kind"] == "daily_total"
+                                or (restored["kind"] == "intervals_override" and
+                                    restored.get("edit_cutoff", current + 1) > current)):
+                            raise ValueError("此版本包含今天尚未结束的时段，请明天再恢复。")
+                    self._check_restored_corrections(selected, previous, restored, settings, current)
+                    if self.collector.power_change_pending():
+                        raise ValueError("睡眠状态正在变化，请重新读取后再修正")
+
+                self.store.restore_manual_version(day, body["id"], body["edit_revision"], check=check, now=now)
+                self._invalidate_summary()
+            return self.manual_entries()
+
+    def _check_restored_corrections(self, selected, previous, restored, settings, now):
+        # A once-unknown gap might have acquired real observations since the
+        # edit. Check reintroduced confirmations against the raw timeline.
+        existing = (previous or {}).get("unknown_corrections", [])
+        additions = [item for item in (restored or {}).get("unknown_corrections", []) if item not in existing]
+        if not additions:
+            return
+        zone = ZoneInfo(settings["timezone"])
+        midnight = datetime.combine(selected, datetime.min.time(), zone)
+        start, end = midnight.timestamp(), (midnight + timedelta(days=1)).timestamp()
+        sequence = self.store.sync_status()["published_seq"]
+        sleeps = self.store.sleep_intervals(start)
+        raw = history_day(self.store.published_samples(start - 45, end + 45), settings, selected,
+                          now, manual_entries=[], sleep_intervals=sleeps)
+        for item in additions:
+            a, b = _manual_minute(item["start"]), _manual_minute(item["end"], end=True)
+            begin, finish = (midnight + timedelta(minutes=a)).timestamp(), (midnight + timedelta(minutes=b)).timestamp()
+            if (finish > now or not any(lo <= a < b <= hi for lo, hi in _unknown_safe_local_ranges(selected, zone))
+                    or self.store.has_samples_after_before(sequence, finish + 1e-6)
+                    or not any(part["state"] == "unknown" and part["source"] in ("vpn", "sleep_unknown")
+                               and datetime.fromisoformat(part["start"]).timestamp() <= begin
+                               and datetime.fromisoformat(part["end"]).timestamp() >= finish
+                               and (part["source"] != "sleep_unknown" or any(
+                                   s["end"] is not None and s["start"] <= begin and s["end"] >= finish for s in sleeps))
+                               for part in raw["segments"])):
+                raise ValueError("原先的未知时段已变化，请核对当天记录后手动修正。")
+
     def demo(self, now, timezone):
         """Deterministic synthetic observations, held only in memory, never in the DB."""
         tz = ZoneInfo(timezone)
@@ -323,6 +388,12 @@ class Application:
                     "screen_alerts": [], "privacy": {"storage_path": "", "external_upload": False},
                     "csrf_token": None}
         collector = self.collector.dashboard_status(now, settings, sync)
+        # Appearance can change while today's pay summary remains cached.
+        # Keep demo data and the cache independent of this display choice.
+        motion = self.appearance.motion()
+        stage = workday_stage(summary["period_days"][-1]["work_hours"], summary["theoretical_daily_hours"],
+                              tired_after=motion["tired_after"], spent_after=motion["spent_after"]) if motion["enabled"] else None
+        summary = {**summary, "pet_stage": stage}
         return {"mode": "live", "summary": summary, "settings": settings,
                 "unknown_correction_count": sum(len(item.get("unknown_corrections", [])) for item in manual),
                 "vpn_verification": self.store.verification(settings["service_id"]),
@@ -389,6 +460,12 @@ class Application:
                 result["active_settings_revision"] = hashlib.sha256(json.dumps(settings, sort_keys=True).encode()).hexdigest()
             result["active_tracking"] = active
             result["edit_revision"] = snapshot["edit_revisions"].get(day, snapshot["empty_edit_revision"])
+            result["manual_history"] = [
+                {key: value for key, value in item.items() if key != "backup"}
+                for item in reversed(self.store.manual_history(day))]
+            result["history_restore_available"] = (
+                parsed < datetime.fromtimestamp(now, zone).date()
+                or self.collector.can_add_manual_tail(now, settings, active))
             result["active_snapshot_edit_supported"] = True
             entry = next((item for item in manual if item["date"] == day), None)
             safe_ranges = _unknown_safe_local_ranges(parsed, zone)

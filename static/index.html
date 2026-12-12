@@ -264,7 +264,7 @@
         <button type="button" data-pet-pose="pack" aria-pressed="false"><span data-i18n-zh="收工" data-i18n-en="Pack up">收工</span></button>
         <button type="button" data-pet-pose="docked" aria-pressed="false"><span data-i18n-zh="靠边" data-i18n-en="Docked">靠边</span></button>
         <button type="button" id="appearance-next-action" hidden><span data-i18n-zh="下个动作 →" data-i18n-en="Next action →">下个动作 →</span></button>
-        <span class="stage-note" hidden id="stage-note" data-i18n-zh="计时中，达到每日标准工时、再工作 2 小时和 4 小时后依次出现" data-i18n-en="While tracking, these appear at your daily target, 2 hours over and 4 hours over.">计时中，达到每日标准工时、再工作 2 小时和 4 小时后依次出现</span>
+        <span class="stage-note" hidden id="stage-note"></span>
         <button type="button" data-pet-pose="ready" aria-pressed="false" hidden><span data-i18n-zh="准备收工" data-i18n-en="Ready to go">准备收工</span></button>
         <button type="button" data-pet-pose="tired" aria-pressed="false" hidden><span data-i18n-zh="电量不足" data-i18n-en="Low battery">电量不足</span></button>
         <button type="button" data-pet-pose="spent" aria-pressed="false" hidden><span data-i18n-zh="累趴了" data-i18n-en="Wiped out">累趴了</span></button>
@@ -277,6 +277,20 @@
           <option value="dark" data-i18n-zh="深色" data-i18n-en="Dark">深色</option>
         </select></label>
       </div>
+      <details class="appearance-advanced" id="appearance-motion" hidden>
+        <summary><span data-i18n-zh="工时动作与轮换速度" data-i18n-en="Workday poses and rotation">工时动作与轮换速度</span></summary>
+        <div class="appearance-options motion-options">
+          <label class="motion-toggle"><input type="checkbox" id="appearance-enabled"><span data-i18n-zh="根据今日工时变换动作" data-i18n-en="React to hours worked today">根据今日工时变换动作</span></label>
+          <label class="field-label"><span data-i18n-zh="动作轮换间隔" data-i18n-en="Switch poses every">动作轮换间隔</span><select id="appearance-interval"></select></label>
+          <label class="field-label"><span data-i18n-zh="电量不足" data-i18n-en="Low battery">电量不足</span><select id="appearance-tired"></select></label>
+          <label class="field-label"><span data-i18n-zh="累趴了" data-i18n-en="Wiped out">累趴了</span><select id="appearance-spent"></select></label>
+        </div>
+        <p class="field-hint" id="motion-hint" role="status"></p>
+        <div class="motion-actions">
+          <button type="button" class="secondary-button" id="motion-preview" aria-pressed="false"></button>
+          <button type="button" class="secondary-button" id="motion-defaults" data-i18n-zh="恢复动作默认值" data-i18n-en="Reset pose settings">恢复动作默认值</button>
+        </div>
+      </details>
       <details class="appearance-advanced" id="appearance-advanced">
         <summary><span data-i18n-zh="单独调整配色和桌宠" data-i18n-en="Customize palette and pet">单独调整配色和桌宠</span></summary>
         <div class="appearance-options">

@@ -208,32 +208,32 @@ struct PetSkin {
     let poses: [String: PetRaster]
     var variants: [String: [PetRaster]] = [:]
 
-    func image(for key: String, reduceMotion: Bool, at seconds: TimeInterval? = nil) -> PetRaster? {
+    func image(for key: String, reduceMotion: Bool, at seconds: TimeInterval? = nil,
+               interval: TimeInterval = 8) -> PetRaster? {
         guard let pose = poses[key] else { return poses["idle"] }
         if reduceMotion { return pose.isGIF ? poses["idle"] : pose }
         if let seconds, let alternatives = variants[key], !alternatives.isEmpty {
-            // Match the Web dashboard's eight-second wall-clock slots.
-            let slot = Int(max(0, seconds) / 8) % (1 + alternatives.count)
+            let slot = Int(max(0, seconds) / interval) % (1 + alternatives.count)
             if slot > 0 { return alternatives[slot - 1] }
         }
         return pose
     }
 }
 
-/// Interleave a milestone with the normal eight-second work slots. Keep the
+/// Interleave a milestone with the normal work slots. Keep the
 /// time within each slot so the native typing and writing frames still move.
 struct PetPlayback {
     let time: TimeInterval
     let stage: String?
 
-    init(seconds: TimeInterval, mood: DonkeyMood, stage: String?, reducedMotion: Bool) {
+    init(seconds: TimeInterval, mood: DonkeyMood, stage: String?, reducedMotion: Bool, interval: TimeInterval = 8) {
         guard mood == .work, !reducedMotion, let stage, ["ready", "tired", "spent"].contains(stage) else {
             self.time = seconds
             self.stage = nil
             return
         }
-        let slot = Int(seconds / 8)
-        self.time = Double(slot / 2) * 8 + seconds.truncatingRemainder(dividingBy: 8)
+        let slot = Int(seconds / interval)
+        self.time = Double(slot / 2) * interval + seconds.truncatingRemainder(dividingBy: interval)
         self.stage = slot % 2 == 1 ? stage : nil
     }
 }
@@ -273,6 +273,7 @@ private struct AnimatedPetImage: NSViewRepresentable {
     @Published var palettes: [String: PetPalette] = [:]
     @Published var skin: PetSkin?
     @Published var workStage: String?
+    @Published var actionInterval: TimeInterval = 8
     @Published var status: PetTrackingStatus = .unknown
     @Published var actualRate: String?
     @Published var theoreticalRate: String?
@@ -616,7 +617,8 @@ private final class PetPanel: NSPanel {
             let anchor = panel.frame
             if !self.reduceMotion() {
                 let now = Date.now
-                let pose = DonkeyPose.forTime(now.timeIntervalSince1970, mood: self.model.status.mood, reducedMotion: false)
+                let pose = DonkeyPose.forTime(now.timeIntervalSince1970, mood: self.model.status.mood,
+                                              reducedMotion: false, interval: self.model.actionInterval)
                 self.model.tucking = PetTuck(edge: edge, start: now, pose: pose)
                 do { try await Task.sleep(for: .seconds(PetEdgeMotion.tuckDuration)) } catch { return }
                 self.model.tucking = nil
@@ -701,28 +703,32 @@ enum DonkeyPose: Hashable, CaseIterable {
         }
     }
 
-    static func forTime(_ seconds: TimeInterval, mood: DonkeyMood, reducedMotion: Bool) -> DonkeyPose {
+    static func forTime(_ seconds: TimeInterval, mood: DonkeyMood, reducedMotion: Bool,
+                        interval: TimeInterval = 8) -> DonkeyPose {
         let time = max(0, seconds)
+        // Keep the subframes at their natural speed; only rotate poses faster or slower.
+        let slot = Int(time / interval)
         switch mood {
         case .neutral: return .neutral
         case .sleep: return .sleep
         case .work:
             guard !reducedMotion else { return .typingUp }
-            // The Web dashboard uses these same eight-second action slots.
             let firstFrame = Int(time * 2) % 2 == 0
-            switch Int(time) % 24 {
-            case 8..<10: return .lookLeft
-            case 10..<12: return .lookRight
-            case 12..<16: return .worried
-            case 16..<24: return firstFrame ? .writingUp : .writingDown
+            switch slot % 3 {
+            case 1:
+                let fraction = time / interval - Double(slot)
+                if fraction < 0.25 { return .lookLeft }
+                if fraction < 0.5 { return .lookRight }
+                return .worried
+            case 2: return firstFrame ? .writingUp : .writingDown
             default: return firstFrame ? .typingUp : .typingDown
             }
         case .rest:
             guard !reducedMotion else { return .resting }
-            switch Int(time) % 32 {
-            case 8..<16: return .coffee
-            case 16..<24: return .phone
-            case 24..<32: return Int(time) % 2 == 0 ? .stretchUp : .stretchDown
+            switch slot % 4 {
+            case 1: return .coffee
+            case 2: return .phone
+            case 3: return Int(time) % 2 == 0 ? .stretchUp : .stretchDown
             default: return .resting
             }
         }
@@ -972,10 +978,11 @@ struct PetSkinArtwork: View {
     var allowAnimation = false
     var variantTime: TimeInterval?
     var stage: String?
+    var interval: TimeInterval = 8
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        if let art = skin?.image(for: stage ?? pose.skinKey, reduceMotion: reduceMotion, at: variantTime) {
+        if let art = skin?.image(for: stage ?? pose.skinKey, reduceMotion: reduceMotion, at: variantTime, interval: interval) {
             if allowAnimation, !reduceMotion, let animation = art.animation {
                 AnimatedPetImage(image: animation).clipped().allowsHitTesting(false)
             } else {
@@ -1240,7 +1247,7 @@ private struct FloatingPetView: View {
                     let elapsed = timeline.date.timeIntervalSince(reveal.start)
                     let progress = easeProgress(elapsed, after: 0.20, duration: PetEdgeMotion.revealDuration - 0.20)
                     let pose = DonkeyPose.forTime(timeline.date.timeIntervalSince1970,
-                                                  mood: model.status.mood, reducedMotion: false)
+                                                  mood: model.status.mood, reducedMotion: false, interval: model.actionInterval)
                     petButton.padding(.top, 4)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                         .opacity(progress)
@@ -1295,10 +1302,10 @@ private struct FloatingPetView: View {
                 TimelineView(.animation(minimumInterval: mood == .rest && !hasVariants ? 1 : 0.5,
                                         paused: reduceMotion || !(drawsDefaultPoses || hasVariants))) { context in
                     let playback = PetPlayback(seconds: context.date.timeIntervalSince1970, mood: mood,
-                                               stage: stage, reducedMotion: reduceMotion)
-                    let pose = DonkeyPose.forTime(playback.time, mood: mood, reducedMotion: reduceMotion)
+                                               stage: stage, reducedMotion: reduceMotion, interval: model.actionInterval)
+                    let pose = DonkeyPose.forTime(playback.time, mood: mood, reducedMotion: reduceMotion, interval: model.actionInterval)
                     PetSkinArtwork(pose: pose, skin: model.skin, allowAnimation: true,
-                                   variantTime: playback.time, stage: playback.stage)
+                                   variantTime: playback.time, stage: playback.stage, interval: model.actionInterval)
                         .frame(width: 88, height: 46)
                         .opacity(model.revealing == nil || reduceMotion ? 1 : 0)
                 }

@@ -262,7 +262,10 @@
     if (typeof session.csrf_token !== "string" || !session.csrf_token) throw new Error(t("本机连接信息不完整，请稍后重试。"));
     return session.csrf_token;
   }
-  const appearance = window.hourlyAppearance?.connect(authHeaders, currentCsrf);
+  const appearance = window.hourlyAppearance?.connect(authHeaders, currentCsrf, {
+    inDemo: () => mode === "demo",
+    refreshStage: () => { if (mode === "live" && data && !manualPauseBusy && !authBlocked) load(); }
+  });
   // Display state is shared by all authorized local surfaces, but is kept
   // separate from work settings and never updates the work database.
   let displayCurrent = null, displayEpoch = null, displayRevision = -1;
@@ -527,7 +530,7 @@
       if (requestSequence !== loadSequence) return false;
       if (received?.mode !== mode) throw new Error("Unexpected dashboard mode");
       $("service-notice").hidden = Boolean(window.hourlyOfflineAppearance ||
-        (received.service?.revision === 1 && received.service.version === window.hourlyClientVersion));
+        (received.service?.revision === 2 && received.service.version === window.hourlyClientVersion));
       // Older demo responses may contain real settings and collector details.
       if (mode === "demo" && !$("service-notice").hidden) {
         clearDashboard();

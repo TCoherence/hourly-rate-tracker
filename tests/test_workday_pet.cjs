@@ -7,7 +7,7 @@ const vm = require("node:vm");
 
 // Run the same wall-clock slots used by the Swift timeline, without waiting
 // for a real workday or accessing a browser's shared preferences.
-function petPage(poses, variants) {
+function petPage(poses, variants, preferences) {
   const elements = new Map();
   function node() {
     return {
@@ -31,7 +31,7 @@ function petPage(poses, variants) {
     { window, document, Date: { now: () => now }, setInterval(fn) { tick = fn; } });
   const connection = window.hourlyAppearance.connect();
   window.events["hourly:display-preferences"]({ detail: { appearance: {
-    epoch: "test", revision: 0, selection: {}, pet: { poses, variants }
+    epoch: "test", revision: 0, selection: {}, pet: { poses, variants }, motion: preferences
   } } });
   const image = get("work-pet-image");
   return { ...connection, image, motion, svg: get("work-donkey"),
@@ -72,4 +72,21 @@ test("missing artwork keeps the donkey working, then retries without a reload", 
   pet.setMood("work", "spent");
   assert.equal(pet.at(41), undefined);
   assert.equal(pet.svg.dataset.mood, "work");
+});
+
+test("users can pick the work and rest rotation interval and turn off milestones", () => {
+  const base = "/api/appearance/assets/cat/";
+  const poses = { idle: base + "idle.png", ready: base + "ready.gif", work: base + "work.gif", rest: base + "rest.gif" };
+  const variants = { work: [base + "notes.gif"], rest: [base + "stretch.gif"] };
+  for (const interval of [4, 8, 16, 32]) {
+    for (const enabled of [true, false]) {
+      const pet = petPage(poses, variants, { enabled, interval_seconds: interval });
+      pet.setMood("work", "ready");
+      assert.equal(pet.at(interval - 0.1), poses.work);
+      assert.equal(pet.at(interval), enabled ? poses.ready : variants.work[0]);
+      assert.equal(pet.at(interval * 2), enabled ? variants.work[0] : poses.work);
+      pet.setMood("rest", "ready");
+      assert.equal(pet.at(interval), variants.rest[0]);
+    }
+  }
 });

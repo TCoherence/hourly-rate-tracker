@@ -5,6 +5,20 @@ import Darwin
 /// written to logs or passed in a process command line.
 final class ServiceBridge: NSObject, URLSessionTaskDelegate {
     struct Appearance: Decodable {
+        struct Motion: Decodable, Equatable {
+            let enabled: Bool
+            let intervalSeconds: Int
+            let tiredAfter: Double
+            let spentAfter: Double
+
+            enum CodingKeys: String, CodingKey {
+                case enabled
+                case intervalSeconds = "interval_seconds"
+                case tiredAfter = "tired_after"
+                case spentAfter = "spent_after"
+            }
+        }
+        let motion: Motion?
         struct Selection: Decodable { let mode: String? }
         struct Palette: Decodable {
             struct Colors: Decodable { let surface: String; let text: String; let accent: String }
@@ -56,7 +70,7 @@ final class ServiceBridge: NSObject, URLSessionTaskDelegate {
             let revision: Int
 
             func matches(_ clientVersion: String?) -> Bool {
-                revision == 1 && (clientVersion == nil || version == clientVersion)
+                revision == 2 && (clientVersion == nil || version == clientVersion)
             }
         }
         let service: Service?

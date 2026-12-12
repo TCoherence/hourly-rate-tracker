@@ -7,6 +7,13 @@ import Foundation
         _ = NSApplication.shared
         let model = FloatingPetModel()
         precondition(model.status == .unknown)
+        for interval: TimeInterval in [4, 8, 16, 32] {
+            let playback = PetPlayback(seconds: interval * 2 + 0.5, mood: .work, stage: "ready", reducedMotion: false, interval: interval)
+            precondition(playback.time == interval + 0.5 && playback.stage == nil)
+            precondition(DonkeyPose.forTime(playback.time, mood: .work, reducedMotion: false, interval: interval) == .lookLeft)
+            precondition(DonkeyPose.forTime(interval * 2, mood: .rest, reducedMotion: false, interval: interval) == .phone)
+            precondition(PetPlayback(seconds: interval, mood: .work, stage: "tired", reducedMotion: false, interval: interval).stage == "tired")
+        }
         for stage in ["ready", "tired", "spent"] {
             let frames = (0..<6).map { PetPlayback(seconds: Double($0 * 8) + 0.5, mood: .work, stage: stage, reducedMotion: false) }
             precondition(frames.map(\.stage) == [nil, stage, nil, stage, nil, stage])

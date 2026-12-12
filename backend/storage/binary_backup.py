@@ -1,4 +1,5 @@
 """Consistent SQLite snapshots with bounded-memory, validated local restore."""
+from contextlib import closing
 from datetime import datetime, timezone
 import json
 import math
@@ -40,6 +41,31 @@ def _schema(connection):
     return connection.execute("SELECT type,name,tbl_name,sql FROM sqlite_master ORDER BY type,name")
 
 
+def _validate_history(source, base, directory):
+    def distinct_fields(pairs):
+        result = dict(pairs)
+        if len(pairs) != len(result):
+            raise ValueError("SQLite 备份的修改历史含重复字段。")
+        return result
+
+    # Keep the ID uniqueness check bounded even for large uploads. The
+    # temporary index is private and never becomes part of the backup.
+    with closing(sqlite3.connect("")) as ids:
+        ids.execute("CREATE TABLE seen(id TEXT PRIMARY KEY) WITHOUT ROWID")
+        for key, payload in source.execute("SELECT date,payload FROM manual_history ORDER BY date"):
+            if not isinstance(payload, str):
+                raise ValueError("SQLite 备份的修改历史无效。")
+            try:
+                changes = json.loads(payload, object_pairs_hook=distinct_fields)
+            except RecursionError:
+                raise ValueError("SQLite 备份的修改历史无效。") from None
+            validate_backup({**base, "manual_history": {key: changes}}, directory=directory)
+            try:
+                ids.executemany("INSERT INTO seen VALUES (?)", ((item["id"],) for item in changes))
+            except sqlite3.IntegrityError:
+                raise ValueError("SQLite 备份的修改历史编号重复。") from None
+
+
 def validate_sqlite_backup(source, store, now):
     """Reject altered schemas and invalid records before touching the real DB.
 
@@ -55,18 +81,18 @@ def validate_sqlite_backup(source, store, now):
     if hasattr(source, "setlimit"):
         source.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 8 * 1024 * 1024)
     source.execute("PRAGMA trusted_schema=OFF")
-    # Stream the comparison as a malicious schema can contain many objects.
-    count_query = "SELECT count(*) FROM sqlite_master"
-    if source.execute(count_query).fetchone() != store.db.execute(count_query).fetchone():
+    # Derive the only allowed legacy schema from the trusted local database.
+    # Never filter the upload: every table, index and internal object must match.
+    expected = list(_schema(store.db))
+    legacy = [row for row in expected if row[2] != "manual_history"]
+    count = source.execute("SELECT count(*) FROM sqlite_master").fetchone()[0]
+    if count not in (len(expected), len(legacy)):
         raise ValueError("SQLite 备份结构与当前版本不兼容。")
-    expected = _schema(store.db)
+    has_history = count == len(expected)
     actual = _schema(source)
-    while True:
-        left, right = actual.fetchone(), expected.fetchone()
-        if left != right:
+    for row in (expected if has_history else legacy):
+        if actual.fetchone() != row:
             raise ValueError("SQLite 备份结构与当前版本不兼容。")
-        if left is None:
-            break
     if source.execute("PRAGMA quick_check").fetchone() != ("ok",):
         raise ValueError("SQLite 备份完整性检查失败。")
     # Verification entries are intentionally not imported, so do not retain
@@ -111,6 +137,8 @@ def validate_sqlite_backup(source, store, now):
             raise ValueError("SQLite 备份的手动记录日期不一致。")
         main = json.loads(original[0])
         validate_backup({**base, "manual_entries": [main], "manual_override_backups": [entry]}, directory=store.path)
+    if has_history:
+        _validate_history(source, base, store.path)
 
     def timestamp(value, optional=False):
         if value is None and optional:
@@ -142,6 +170,7 @@ def validate_sqlite_backup(source, store, now):
 
 def restore_sqlite_file(store, uploaded):
     """Replace the database under the caller's collector and store locks, with a rollback copy."""
+    from backend.storage.store import HISTORY_SCHEMA
     # uploaded is an app-owned temporary file, never a user-supplied path.
     if uploaded.stat().st_size > MAX_SQLITE_BYTES:
         raise ValueError("SQLite 备份超过 2 GiB。")
@@ -151,6 +180,8 @@ def restore_sqlite_file(store, uploaded):
         rollback = snapshot_file(store, "before-restore-")
         # Sanitize this private copy before it becomes the live database.
         with source:
+            # Upgrade old snapshots here, never in the live DB or original file.
+            source.execute(HISTORY_SCHEMA)
             source.execute("DELETE FROM meta")
             source.executemany("INSERT INTO meta(key,value) VALUES(?,?)", [
                 ("settings", json.dumps(safe["settings"], ensure_ascii=False, allow_nan=False)),

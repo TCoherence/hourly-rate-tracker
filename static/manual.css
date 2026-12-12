@@ -62,6 +62,15 @@ html[data-privacy-time="hidden"] .manual-privacy-date-jump{display:flex}
 .manual-editor{min-width:0}
 .history-segments{border:1px solid var(--line);border-radius:6px;padding:12px;background:var(--subtle);margin-bottom:17px}
 .history-segments h4{font-size:12px;font-weight:600;margin:0 0 8px}
+.manual-changes{border-block:1px solid var(--line);padding:9px 0;margin:8px 0 12px;font-size:12px}
+.manual-changes summary{cursor:pointer;color:var(--ink);font-weight:600}
+.manual-changes select{width:100%;min-width:0;font-size:12px}
+.manual-change-compare{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr));gap:8px;margin:10px 0}
+.manual-change-compare>div{padding:10px;background:var(--paper);border:1px solid var(--line);border-radius:6px;max-height:180px;overflow:auto}
+.manual-change-compare p{margin:5px 0 0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;color:var(--text-secondary)}
+.manual-change-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;justify-content:space-between}
+.manual-change-actions .text-button{font-size:11px;color:var(--text-secondary);background:none;border:0;text-decoration:underline}
+html[data-privacy-time="hidden"] .manual-changes{display:none!important}
 .history-segments>.field-hint:last-child{margin:10px 0 0}
 .history-segment-list{list-style:none;padding:0;margin:8px 0 12px;max-height:220px;overflow:auto}
 .history-segment-list li{display:flex;justify-content:space-between;gap:10px;padding:6px 0;border-bottom:1px solid var(--line);font-size:11px;color:var(--text-secondary)}

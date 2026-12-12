@@ -44,7 +44,7 @@ def build():
 const demoSnapshots = SNAPSHOTS;
 window.hourlyOfflineAppearance = true;
 const demoAppearance = SAMPLE_APPEARANCE;
-const currentAppearance = () => ({epoch:demoAppearance.epoch,revision:demoAppearance.revision,selection:{...demoAppearance.selection},palette:demoAppearance.palettes[demoAppearance.selection.palette],pet:demoAppearance.pets[demoAppearance.selection.pet]});
+const currentAppearance = () => ({epoch:demoAppearance.epoch,revision:demoAppearance.revision,selection:{...demoAppearance.selection},motion:{...demoAppearance.motion},palette:demoAppearance.palettes[demoAppearance.selection.palette],pet:demoAppearance.pets[demoAppearance.selection.pet]});
 // The standalone preview has no service or personal data. Keep its display
 // controls functional entirely in memory, including language and privacy.
 const demoDisplay = {numbers_hidden:false,time_hidden:false,language:'system',language_initialized:false,revision:0,numbers_revision:0,time_revision:0,epoch:'00000000000000000000000000000000'};
@@ -63,7 +63,9 @@ window.fetch = async function(url, options) {
   }
   if (q.pathname === '/api/appearance') {
     if (options?.method === 'POST') {
-      Object.assign(demoAppearance.selection, JSON.parse(options.body));
+      const {motion, expected_motion, ...selection} = JSON.parse(options.body);
+      Object.assign(demoAppearance.selection, selection);
+      if (motion) Object.assign(demoAppearance.motion, motion);
       demoAppearance.revision++;
     }
     return {ok:true,status:200,json:async()=>({...demoAppearance,...currentAppearance()})};

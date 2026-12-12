@@ -363,6 +363,11 @@ def handler_for(app):
                         return self.reply(200, app.resolve_unknown(body, delete=route.endswith("/delete")))
                     except (ValueError, TypeError) as error:
                         return self.reply(400, {"error": str(error) or "未知时段修正无效"})
+                if route in ("/api/manual-history/restore", "/api/manual-history/clear"):
+                    try:
+                        return self.reply(200, app.change_manual_history(body, clear=route.endswith("/clear")))
+                    except ValueError as error:
+                        return self.reply(400, {"error": str(error)})
                 if route in ("/api/manual-entries", "/api/manual-entries/delete"):
                     try:
                         if route == "/api/manual-entries":

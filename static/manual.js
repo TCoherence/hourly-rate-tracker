@@ -1208,11 +1208,108 @@
       if (sequence === dayRequest && date === selectedDate) { dayLoading = false; updateFields(); }
     }
   }
+  function renderManualHistory(panel, date, result) {
+    const changes = result.manual_history;
+    if (!Array.isArray(changes)) return;
+    const details = element("details", "manual-changes");
+    const label = english() ? "Edit history" : "修改记录";
+    details.append(element("summary", "", label + " (" + changes.length + ")"));
+    details.append(element("p", "field-hint", english()
+      ? "Keeps up to 20 changes per day on this Mac, including deleted notes. JSON and SQLite backups include these changes."
+      : "本机每天最多保留 20 次手动修改，包括已删除的备注。JSON 和 SQLite 备份也会包含这些记录。"));
+    panel.append(details);
+    if (!changes.length) return;
+    const action = english()
+      ? { save: "Save", delete: "Undo", confirm: "Confirm gap", unconfirm: "Undo confirmation", restore: "Restore" }
+      : { save: "保存", delete: "撤销", confirm: "确认未知时段", unconfirm: "撤销确认", restore: "恢复版本" };
+    const picker = element("select");
+    picker.setAttribute("aria-label", english() ? "Choose an edit" : "选择一次修改");
+    const fmt = new Intl.DateTimeFormat(english() ? "en-US" : "zh-CN", {
+      timeZone: result.timezone, year: "numeric", month: "short", day: "numeric",
+      hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23"
+    });
+    changes.forEach((change, index) => {
+      const option = element("option", "", (index ? "#" + (changes.length - index) + " · " : (english() ? "Latest · " : "最近 · ")) +
+        fmt.format(new Date(change.changed_at * 1000)) + " · " + action[change.action]);
+      option.value = change.id;
+      picker.append(option);
+    });
+    const compare = element("div", "manual-change-compare");
+    const reason = element("p", "field-hint");
+    const restore = element("button", "secondary-button", english() ? "Restore before this edit" : "恢复到修改前");
+    const clear = element("button", "text-button", english() ? "Clear this day's history" : "清空当天修改记录");
+    restore.type = clear.type = "button";
+    function column(title, entry) {
+      const view = element("div");
+      view.append(element("strong", "", title));
+      if (!entry) {
+        view.append(element("p", "", english() ? "No manual edits" : "无手动记录"));
+        return view;
+      }
+      const ranges = spans => spans.map(s => s.start + "–" + s.end).join(" · ");
+      if (entry.kind === "daily_total") view.append(element("p", "", formattedHours(entry.hours)));
+      else if (entry.kind === "intervals_override" || entry.intervals.length) {
+        const kind = entry.kind === "intervals_override" ? (english() ? "Override" : "修正") : (english() ? "Added" : "补充");
+        view.append(element("p", "", kind + " · " + (ranges(entry.intervals) || formattedHours(0))));
+      }
+      if (entry.edit_cutoff != null) view.append(element("p", "", (english() ? "Until " : "截止 ") +
+        (entry.edit_cutoff_local || cutoffTime(entry.edit_cutoff))));
+      if (entry.tail_intervals?.length) view.append(element("p", "", (english() ? "After cutoff " : "截止后 ") + ranges(entry.tail_intervals)));
+      for (const item of entry.unknown_corrections || []) {
+        view.append(element("p", "", (item.state === "work" ? loc("已计入") : loc("未计入")) + " · " + ranges([item])));
+      }
+      if (entry.note) view.append(element("p", "manual-entry-note", (english() ? "Note · " : "备注 · ") + entry.note));
+      return view;
+    }
+    function refresh() {
+      const index = picker.selectedIndex, change = changes[index];
+      if (!change) return;
+      const after = index ? changes[index - 1].entry : entries.find(e => e.date === date);
+      compare.replaceChildren(column(english() ? "Before" : "修改前", change.entry),
+                              column(english() ? "After" : "修改后", after));
+      reason.textContent = change.timezone !== result.timezone ? loc("此版本的时区与当前设置不同，暂时无法恢复。") :
+        !result.history_restore_available ? loc("请先暂停计时，或等自动计时结束后再恢复今天的版本。") : "";
+      reason.hidden = !reason.textContent;
+      restore.dataset.restoreBlocked = String(!reason.hidden);
+      restore.disabled = busy || !reason.hidden;
+    }
+    async function changeHistory(remove) {
+      if (busy || privacyHidden() || date !== selectedDate || result !== dayData || !dialog.open ||
+          (!remove && restore.disabled)) return;
+      if (dirty() || unknownDraftDirty()) {
+        showError(english() ? "Save or discard your draft first." : "请先保存或放弃草稿，再操作修改记录。");
+        return;
+      }
+      const question = remove
+        ? (english() ? "Permanently clear edit history for this day? Current entries and existing backup files will stay unchanged."
+          : "永久清空当天的修改记录？当前工时、手动记录和已有备份文件都将保留。")
+        : (english() ? "Restore all manual edits, notes and gap confirmations to the Before column? Later changes will be replaced. Raw VPN samples stay unchanged."
+          : "将当天的手动时段、备注和未知时段确认全部恢复到「修改前」？之后的修改会被替换，原始 VPN 采样不变。");
+      if (!window.confirm(date + "\n" + question)) return;
+      const body = { date: date, edit_revision: result.edit_revision };
+      if (!remove) body.id = picker.value;
+      showError(""); setBusy(true);
+      try {
+        const saved = await request("/api/manual-history/" + (remove ? "clear" : "restore"), body);
+        await afterManualChange(saved, remove ? (english() ? "Edit history cleared" : "已清空当天修改记录")
+          : (english() ? "Previous version restored" : "已恢复到修改前"));
+      } catch (error) { showError(error.message); }
+      finally { setBusy(false); }
+    }
+    picker.addEventListener("change", refresh);
+    restore.addEventListener("click", () => changeHistory(false));
+    clear.addEventListener("click", () => changeHistory(true));
+    const controls = element("div", "manual-change-actions");
+    controls.append(restore, clear);
+    details.append(picker, compare, reason, controls);
+    refresh();
+  }
   function renderDayPanel(date, result, prefilled) {
     const panel = $("history-segments");
     const expanded = Array.from(panel.querySelectorAll("details")).map(function (item) { return item.open; });
     panel.replaceChildren();
   panel.append(element("h4", "", loc("当天记录分段")));
+  renderManualHistory(panel, date, result);
   panel.append(element("p", "field-hint", result.manual_entry && result.manual_entry.kind === "daily_total" ? loc("当天按手动总小时估算，以下采样分段不能代表该估算的具体时间。时间为 ") + timezone + loc("。") : loc("以下是实际采样与手动记录计算后的分段；未确认状态不会算作已连接。时间为 ") + timezone + loc("。")));
   const names = { connected: loc("已连接"), disconnected: loc("已断开"), unknown: loc("未知") };
   const sources = { vpn: "VPN", manual: loc("手动"), manual_override: loc("手动修正"), unknown_correction: loc("局部修正"), manual_paused: loc("手动暂停"), night_paused: loc("夜间暂停"), sleep_estimate: loc("睡眠估算"), sleep_paused: loc("睡眠暂停"), sleep_unknown: loc("睡眠未知") };
@@ -1471,7 +1568,9 @@
   function updateFields() {
     bindPresentRow();
     const daily = form.elements.kind.value === "daily_total";
-    form.querySelectorAll("input,select,button").forEach(function (control) { control.disabled = busy; });
+    form.querySelectorAll("input,select,button").forEach(function (control) {
+      control.disabled = busy || control.dataset.restoreBlocked === "true";
+    });
     form.querySelectorAll('[data-unknown-no-range="true"]').forEach(function (control) { control.disabled = true; });
     form.querySelectorAll(".unknown-review-editor").forEach(function (editor) {
       const end = editor.querySelector('[data-unknown-end="true"]'), midnight = editor.querySelector('[data-unknown-midnight="true"]');

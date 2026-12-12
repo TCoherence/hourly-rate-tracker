@@ -204,6 +204,12 @@ if (typeof window !== 'undefined') window.hourlyClientVersion = "0.2.1";
 ;
 /* Dashboard strings. Only known application text is translated. */
 if (window.hourlyI18n) window.hourlyI18n.register({
+  "请重新读取当天的修改记录。": "Reload the edit history for this day.",
+  "这个版本已不可用，请重新打开工作历史。": "This version is no longer available. Reopen Work History.",
+  "此版本的时区与当前设置不同，暂时无法恢复。": "This version uses a different time zone. Switch back to that zone to restore.",
+  "请先暂停计时，或等自动计时结束后再恢复今天的版本。": "Pause tracking or wait for it to stop before restoring today's edits.",
+  "此版本包含今天尚未结束的时段，请明天再恢复。": "This version covers time that has not elapsed yet. Restore it tomorrow.",
+  "原先的未知时段已变化，请核对当天记录后手动修正。": "This gap has changed. Review the day's records and correct them manually.",
   "显示或隐藏会同步到所有已连接界面。": "Showing or hiding applies to all connected views.",
   "当前浏览器有效期至 ": "This browser is authorized until ",
   "。延长从现在起至少保留 14 天；不会影响后台计时。": ". Extending keeps access for at least 14 days from now and does not affect tracking.",
@@ -685,10 +691,10 @@ if (window.hourlyI18n) window.hourlyI18n.register({
     "包含手动记录。": "Includes manual records.",
     "当天总工时 ": "Total work time: ",
     "，其中 VPN 原始记录 ": ", including raw VPN time: ",
-    "已使用手动总时长作为当天合计。": "The manual daily total is used. ",
-    "已使用手动修正时段作为当天合计。": "Manually corrected intervals determine the daily total. ",
-    "已合并手动时间段，重叠部分只计一次。": "Manual intervals are merged; overlaps count once. ",
-    "下方可添加手动记录。": "You can add manual records below. ",
+    "已使用手动总时长作为当天合计。": " The manual daily total is used. ",
+    "已使用手动修正时段作为当天合计。": " Manually corrected intervals determine the daily total. ",
+    "已合并手动时间段，重叠部分只计一次。": " Manual intervals are merged. Overlaps count once. ",
+    "下方可添加手动记录。": " You can add manual records below. ",
     " VPN 原始记录保留，可查看或恢复。": "Raw VPN records are preserved and can be viewed or restored."
 });
   // One scale is used by both the dashboard and the work-history calendar.
@@ -779,7 +785,7 @@ if (window.hourlyI18n) window.hourlyI18n.register({
 "use strict";
 
 window.hourlyAppearance = {};
-window.hourlyAppearance.connect = function (authHeaders, currentCsrf) {
+window.hourlyAppearance.connect = function (authHeaders, currentCsrf, dashboard = {}) {
   const get = id => document.getElementById(id);
   const root = document.documentElement;
   const dialog = get("appearance-dialog");
@@ -802,8 +808,15 @@ window.hourlyAppearance.connect = function (authHeaders, currentCsrf) {
   let selected, catalog, base, draft, loadPending = false, busy = false;
   let themes = [], pairedSelection = false;
   let migrationEpoch;
-  // Use the same wall-clock slots as the Mac widget so both views rotate together.
-  const actionInterval = 8000;
+  const defaultMotion = { enabled: true, tired_after: 2, spent_after: 4, interval_seconds: 8 };
+  const motion = {
+    enabled: get("appearance-enabled"), interval_seconds: get("appearance-interval"),
+    tired_after: get("appearance-tired"), spent_after: get("appearance-spent"),
+  };
+  const motionPanel = get("appearance-motion"), previewToggle = get("motion-preview");
+  const canAdjust = () => !!catalog?.motion && (window.hourlyOfflineAppearance || !dashboard.inDemo?.());
+  const validMotion = () => draft && draft.tired_after < draft.spent_after;
+  let rotatingSince = null;
   const donkeyActions = { work: ["typing", "look", "notes"], rest: ["flower", "coffee", "phone", "stretch"] };
   const stages = ["ready", "tired", "spent"];
   const retryAt = new Map();
@@ -827,6 +840,7 @@ window.hourlyAppearance.connect = function (authHeaders, currentCsrf) {
     removed: ["已移除主题包。", "Pack removed."],
     in_use: ["主题包正在使用。请先换用其他配色和桌宠并应用。", "This pack is in use. Switch to a different palette and pet and choose Apply first."],
     stale: ["外观已更新，请检查后重试。", "Appearance has changed. Review the current selection and try again."],
+    motion: ["累趴时间应晚于低电量时间。", "Wiped out must come after Low battery."],
     invalid_file: ["主题目录中有异常文件，未移除。", "The pack folder contains unexpected files. Nothing was removed."],
   };
   const localized = (zh, en) => root.dataset.language === "en" ? en : zh;
@@ -842,7 +856,13 @@ window.hourlyAppearance.connect = function (authHeaders, currentCsrf) {
     busy = value;
     Object.values(controls).forEach(control => { control.disabled = value || !catalog; });
     themeControl.disabled = value || !catalog;
-    get("appearance-apply").disabled = value || !catalog || !draft || !Object.keys(controls).some(key => draft[key] !== base[key]);
+    for (const [key, control] of Object.entries(motion)) {
+      control.disabled = value || !canAdjust() || (key.endsWith("_after") && !draft?.enabled);
+    }
+    get("motion-defaults").disabled = value || !canAdjust();
+    previewToggle.disabled = value || !canAdjust() || !validMotion();
+    get("appearance-apply").disabled = value || !catalog || !validMotion() ||
+      !Object.keys(draft).some(key => draft[key] !== base[key]);
     get("appearance-import").disabled = value || !catalog || !!window.hourlyOfflineAppearance;
     packList.querySelectorAll("button").forEach(button => { button.disabled = value || !catalog; });
   }
@@ -920,8 +940,10 @@ window.hourlyAppearance.connect = function (authHeaders, currentCsrf) {
 
   function renderLivePet() {
     if (!selected) return;
+    const prefs = selected.motion || defaultMotion;
+    const actionInterval = prefs.interval_seconds * 1000;
     const slot = reduceMotion.matches ? 0 : Math.floor(Date.now() / actionInterval);
-    const alternate = !reduceMotion.matches && workStage && actions(selected.pet, workStage).length > 0;
+    const alternate = prefs.enabled && !reduceMotion.matches && workStage && actions(selected.pet, workStage).length > 0;
     // Alternate with normal work without skipping any of its variants.
     mascot(liveDonkey, liveImage, selected.pet, alternate && slot % 2 ? workStage : mood,
       alternate ? Math.floor(slot / 2) : slot);
@@ -931,14 +953,50 @@ window.hourlyAppearance.connect = function (authHeaders, currentCsrf) {
     return root.dataset.language === "en" ? item.name : (item.name_zh || item.name);
   }
 
+  function renderMotionOptions() {
+    motionPanel.hidden = !canAdjust();
+    if (motionPanel.hidden) return;
+    const offsets = Array.from({ length: 24 }, (_, i) => (i + 1) / 2);
+    for (const [key, control] of Object.entries(motion)) {
+      if (key === "enabled") { control.checked = draft.enabled; continue; }
+      const speed = key === "interval_seconds";
+      const values = speed ? [4, 8, 16, 32] : offsets;
+      control.replaceChildren(...values.map(value => new Option(
+        speed ? localized(value + " 秒", value + " sec") : localized("标准 + " + value + " 小时", "Target + " + value + " h"),
+        String(value))));
+      control.value = String(draft[key]);
+    }
+    const hint = get("motion-hint");
+    hint.dataset.error = String(!validMotion());
+    hint.textContent = !validMotion() ? localized(...messages.motion) :
+      reduceMotion.matches ? localized("已开启减少动态效果，轮换已暂停。", "Reduce Motion is on. Rotation is paused.") :
+      localized("所有主题共用。只改变动作，不改变计时或工时。", "Applies to every theme. Tracking and hours stay unchanged.");
+  }
+
+  function previewArtwork() {
+    const pet = catalog.pets[draft.pet];
+    const playing = rotatingSince !== null;
+    const slot = playing ? Math.max(0, Math.floor((Date.now() - rotatingSince) / (draft.interval_seconds * 1000))) : 0;
+    const alternate = playing && stages.includes(previewPose);
+    const pose = alternate && slot % 2 ? "work" : previewPose;
+    const index = playing ? (alternate ? Math.floor(slot / 2) : slot) : (reduceMotion.matches ? 0 : previewAction);
+    positions.forEach(button => button.setAttribute("aria-pressed", String(button.dataset.petPose === pose)));
+    previewDonkey.setAttribute("viewBox", pose === "docked" ? "48 0 82 65" : "0 0 150 78");
+    nextAction.hidden = playing || reduceMotion.matches || !hasAlternates(pet, previewPose);
+    mascot(previewDonkey, previewImage, pet, pose, index);
+  }
+
   function renderPreview() {
     if (!catalog || !draft) return;
     const palette = catalog.palettes[draft.palette], pet = catalog.pets[draft.pet];
     themeControl.value = themes.find(theme => theme.palette === draft.palette && theme.pet === draft.pet)?.id || "";
     panel.dataset.scheme = scheme(draft.mode);
     paint(panel, palette, draft.mode);
-    const available = stages.filter(key => !reduceMotion.matches && raster(pet.poses?.[key]));
+    renderMotionOptions();
+    const available = stages.filter(key => draft.enabled && !reduceMotion.matches && raster(pet.poses?.[key]));
     get("stage-note").hidden = !available.length;
+    get("stage-note").textContent = localized("计时中 · 每日标准工时 / +" + draft.tired_after + " 小时 / +" + draft.spent_after + " 小时",
+      "While tracking · Daily target / +" + draft.tired_after + " h / +" + draft.spent_after + " h");
     if (stages.includes(previewPose) && !available.includes(previewPose)) {
       previewPose = "work";
       previewAction = 0;
@@ -946,11 +1004,12 @@ window.hourlyAppearance.connect = function (authHeaders, currentCsrf) {
     for (const button of positions) {
       const pose = button.dataset.petPose;
       button.hidden = stages.includes(pose) && !available.includes(pose);
-      button.setAttribute("aria-pressed", String(pose === previewPose));
     }
-    previewDonkey.setAttribute("viewBox", previewPose === "docked" ? "48 0 82 65" : "0 0 150 78");
-    nextAction.hidden = reduceMotion.matches || !hasAlternates(pet, previewPose);
-    mascot(previewDonkey, previewImage, pet, previewPose, reduceMotion.matches ? 0 : previewAction);
+    previewToggle.hidden = reduceMotion.matches || !(available.length || hasAlternates(pet, "work") || hasAlternates(pet, "rest"));
+    if (previewToggle.hidden || !validMotion()) rotatingSince = null;
+    previewToggle.textContent = rotatingSince === null ? localized("预览轮换", "Preview rotation") : localized("停止预览", "Stop preview");
+    previewToggle.setAttribute("aria-pressed", String(rotatingSince !== null));
+    previewArtwork();
     const credit = get("appearance-credit");
     credit.textContent = [palette, pet].map(item => [item?.author, item?.license].filter(Boolean).join(" · "))
       .filter((value, index, items) => value && items.indexOf(value) === index).join(" / ");
@@ -1053,14 +1112,20 @@ window.hourlyAppearance.connect = function (authHeaders, currentCsrf) {
   }
 
   function choice(value) {
-    return { ...value.selection, mode: value.selection.mode || window.hourlyTheme.current() };
+    return { ...value.selection, mode: value.selection.mode || window.hourlyTheme.current(),
+      ...(canAdjust() ? value.motion : defaultMotion) };
   }
 
   function updateDraftBase(value, reset = false) {
     const next = choice(value);
     if (!draft || reset) draft = { ...next };
-    else for (const key of Object.keys(controls)) {
-      if ((!pairedSelection || key === "mode") && draft[key] === base[key]) draft[key] = next[key];
+    else for (const key of Object.keys(next)) {
+      if (pairedSelection && (key === "palette" || key === "pet")) continue;
+      if (draft[key] === base[key]) draft[key] = next[key];
+      else if (key in motion && next[key] !== base[key] && draft[key] !== next[key]) {
+        draft[key] = next[key];
+        setMessage("error", "stale");
+      }
     }
     // A pack in the unsaved preview may have been removed in another window.
     if (!value.palettes[draft.palette] || !value.pets[draft.pet]) {
@@ -1079,8 +1144,10 @@ window.hourlyAppearance.connect = function (authHeaders, currentCsrf) {
       retiredEpochs.add(selected.epoch);
     } else if (selected && value.revision < selected.revision) return false;
     const changed = !selected || selected.epoch !== value.epoch || selected.revision !== value.revision;
+    const thresholdsChanged = selected && ["enabled", "tired_after", "spent_after"].some(key => selected.motion?.[key] !== value.motion?.[key]);
     selected = value;
     if (changed) renderLive();
+    if (thresholdsChanged) dashboard.refreshStage?.();
     return true;
   }
 
@@ -1121,6 +1188,13 @@ window.hourlyAppearance.connect = function (authHeaders, currentCsrf) {
     catalog = base = draft = null;
     pairedSelection = false;
     advanced.open = false;
+    motionPanel.open = false;
+    // A slow or failed catalog response must not leave a live draft visible
+    // when the same dialog is reopened for demo mode.
+    motionPanel.hidden = true;
+    get("stage-note").hidden = true;
+    positions.forEach(button => { if (stages.includes(button.dataset.petPose)) button.hidden = true; });
+    rotatingSince = null;
     library.open = false;
     library.hidden = true;
     previewPose = "work";
@@ -1136,6 +1210,7 @@ window.hourlyAppearance.connect = function (authHeaders, currentCsrf) {
     const theme = themes.find(item => item.id === themeControl.value);
     if (!draft || busy || !theme) return;
     pairedSelection = true;
+    rotatingSince = null;
     previewAction = 0;
     controls.palette.value = draft.palette = theme.palette;
     controls.pet.value = draft.pet = theme.pet;
@@ -1145,13 +1220,14 @@ window.hourlyAppearance.connect = function (authHeaders, currentCsrf) {
     control.addEventListener("change", () => {
       if (!draft || busy) return;
       if (key !== "mode") pairedSelection = false;
-      if (key === "pet") previewAction = 0;
+      if (key === "pet") { previewAction = 0; rotatingSince = null; }
       draft[key] = control.value;
       renderPreview();
     });
   }
   for (const button of positions) {
     button.addEventListener("click", () => {
+      rotatingSince = null;
       previewPose = button.dataset.petPose;
       previewAction = 0;
       positions.forEach(item => item.setAttribute("aria-pressed", String(item === button)));
@@ -1159,9 +1235,47 @@ window.hourlyAppearance.connect = function (authHeaders, currentCsrf) {
     });
   }
   nextAction.addEventListener("click", () => { previewAction++; renderPreview(); });
+  for (const [key, control] of Object.entries(motion)) {
+    control.addEventListener("change", () => {
+      if (!canAdjust() || busy || !draft) return;
+      draft[key] = key === "enabled" ? control.checked : Number(control.value);
+      if (key === "enabled" && !draft.enabled && !validMotion()) {
+        draft.tired_after = base.tired_after;
+        draft.spent_after = base.spent_after;
+      }
+      if (key.endsWith("_after") && !reduceMotion.matches && catalog.pets[draft.pet].poses?.[key.split("_")[0]]) {
+        previewPose = key.split("_")[0];
+      }
+      rotatingSince = null;
+      renderPreview();
+    });
+  }
+  get("motion-defaults").addEventListener("click", () => {
+    if (!canAdjust() || busy || !draft) return;
+    Object.assign(draft, defaultMotion);
+    rotatingSince = null;
+    renderPreview();
+  });
+  previewToggle.addEventListener("click", () => {
+    if (!canAdjust() || busy || !draft) return;
+    if (rotatingSince === null) {
+      const pet = catalog.pets[draft.pet];
+      if (!stages.includes(previewPose) && !hasAlternates(pet, previewPose)) {
+        previewPose = (draft.enabled && stages.find(key => pet.poses?.[key])) || (hasAlternates(pet, "work") ? "work" : "rest");
+      }
+      rotatingSince = Date.now();
+    } else rotatingSince = null;
+    renderPreview();
+  });
   get("appearance-apply").addEventListener("click", async () => {
-    if (busy || !draft) return;
-    const patch = Object.fromEntries(Object.entries(draft).filter(([key, value]) => value !== base[key]));
+    if (busy || !validMotion()) return;
+    const changed = keys => Object.keys(keys).filter(key => draft[key] !== base[key]);
+    const patch = Object.fromEntries(changed(controls).map(key => [key, draft[key]]));
+    const edited = changed(motion);
+    if (canAdjust() && edited.length) {
+      patch.motion = Object.fromEntries(edited.map(key => [key, draft[key]]));
+      patch.expected_motion = Object.fromEntries(edited.map(key => [key, base[key]]));
+    }
     if (!Object.keys(patch).length) return;
     if (pairedSelection && ("palette" in patch || "pet" in patch)) {
       patch.palette = draft.palette;
@@ -1172,7 +1286,10 @@ window.hourlyAppearance.connect = function (authHeaders, currentCsrf) {
     try {
       accept(await request("/api/appearance", JSON.stringify(patch)));
       dialog.close();
-    } catch (error) { setMessage("error", error.message); }
+    } catch (error) {
+      setMessage("error", error.message);
+      if (error.message === "stale") await refreshCatalog();
+    }
     finally { setBusy(false); }
   });
   get("appearance-import").addEventListener("click", () => file.click());
@@ -1198,6 +1315,7 @@ window.hourlyAppearance.connect = function (authHeaders, currentCsrf) {
   function redraw() { renderLive(); if (dialog.open) renderPreview(); }
   setInterval(() => {
     if (!document.hidden && !reduceMotion.matches && selected && (workStage || hasAlternates(selected.pet, mood))) renderLivePet();
+    if (!document.hidden && dialog.open && rotatingSince !== null && draft) previewArtwork();
   }, 500);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) renderLivePet(); });
   for (const media of [prefersDark, reduceMotion]) {

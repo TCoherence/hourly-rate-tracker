@@ -77,9 +77,9 @@ struct ServiceBridgeSmoke {
               let rateChange = recorded.rateChange, abs(rateChange + 20) < 1e-8 else { throw TestError.failed }
         let paused = Summary.Day(status: "unknown", workTimeStatus: "paused")
         let confirmedZero = Summary(actualRate: nil, theoreticalRate: 100, workHours: 0, deltaPercent: nil, periodDays: [paused], petStage: nil)
-        let info = ServiceBridge.Dashboard.Service(version: "1.2.3", revision: 1)
+        let info = ServiceBridge.Dashboard.Service(version: "1.2.3", revision: 2)
         precondition(info.matches("1.2.3") && !info.matches("1.2.4"))
-        precondition(!ServiceBridge.Dashboard.Service(version: "1.2.3", revision: 0).matches("1.2.3"))
+        precondition(!ServiceBridge.Dashboard.Service(version: "1.2.3", revision: 1).matches("1.2.3"))
         guard confirmedZero.workChange(from: 8) == -100 else { throw TestError.failed }
     }
 

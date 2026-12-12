@@ -38,11 +38,13 @@ The Mac development preview puts today’s hours, rates, and pause button in a f
 
 The menu-bar app and floating window are available as a [build-from-source preview](macos/README.md). The interface supports English and Simplified Chinese. Animations follow the macOS Reduce Motion setting.
 
-Still deciding whether to call it a day? The donkey has already packed. Set a seven-hour workday and it packs at hour seven, flashes a low battery at nine, and slumps over at eleven. Only today's recorded work counts. The timer keeps running.
+Still deciding whether to call it a day? The donkey has already packed. With a seven-hour workday and the default settings, it packs at hour seven, flashes a low battery at nine, and slumps over at eleven. Only today's recorded work counts. The timer keeps running. Adjust the two overtime milestones and the pace of the animations in **Appearance**.
 
 Open **Appearance** to try the original donkey, Office Cat, Rainy Café, Jungle Monkey, Blue Sky Pup, or Aurora Penguin. Click **Next action** to see each pet at work or on a break. Mix and match palettes and pets, or import your own ZIP pack. [Office Cat example source](static/appearance/cat) · [Theme development guide](docs/APPEARANCE.md)
 
 ## Where is my data?
+
+Work History keeps the last 20 manual changes for each date. Open **Edit history** to compare edits, restore an earlier entry, or clear that day's history. JSON and SQLite backups include old notes from those edits.
 
 Pay, hours, and corrections live in local SQLite storage. The default directory is `~/Library/Application Support/HourlyRate/`. The dashboard runs on a local address and requires no account. Use SQLite or JSON for backup and restore, or CSV for daily totals. The [data guide (Chinese)](docs/USER_GUIDE.md#数据传到哪里) also covers exports and moving older data directories.
 

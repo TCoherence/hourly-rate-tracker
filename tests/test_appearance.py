@@ -1,6 +1,7 @@
 """Exercise shared appearance without opening the user's data directory."""
 import hashlib
 import http.client
+from datetime import datetime, timezone
 from io import BytesIO
 import json
 from pathlib import Path
@@ -44,6 +45,59 @@ class AppearanceTests(unittest.TestCase):
         self.assertEqual(self.app.store.export_snapshot(), before)
         self.assertTrue(self.app.display_preferences()["numbers_hidden"])
         self.assertEqual(Path(self.temp.name, "appearance.json").stat().st_mode & 0o777, 0o600)
+
+    def test_motion_is_private_persistent_and_independent_of_theme_changes(self):
+        appearance = self.app.appearance
+        defaults = {"enabled": True, "tired_after": 2, "spent_after": 4, "interval_seconds": 8}
+        self.assertEqual(appearance.motion(), defaults)
+        appearance.select({"motion": {"interval_seconds": 16}, "expected_motion": {"interval_seconds": 8}})
+        # Another window can change unrelated fields without reverting the speed.
+        appearance.select({"motion": {"tired_after": 1.5, "spent_after": 3},
+                           "expected_motion": {"tired_after": 2, "spent_after": 4}})
+        appearance.select({"pet": "cat", "mode": "dark"})
+        expected = {"enabled": True, "tired_after": 1.5, "spent_after": 3, "interval_seconds": 16}
+        self.assertEqual(self.app.display_preferences()["appearance"]["motion"], expected)
+        self.assertEqual(Appearance(self.temp.name).motion(), expected)
+        with self.assertRaisesRegex(PackError, "^stale$"):
+            appearance.select({"motion": {"tired_after": 0.5}, "expected_motion": {"tired_after": 2}})
+        self.assertEqual(appearance.motion(), expected)
+        path = Path(self.temp.name, "appearance.json")
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        for legacy in [{"pet": "cat"}, {"pet": "cat", "motion": {"interval_seconds": -1}}]:
+            path.write_text(json.dumps(legacy))
+            reopened = Appearance(self.temp.name)
+            self.assertEqual(reopened.motion(), defaults)
+            self.assertEqual(reopened.snapshot()["selection"]["pet"], "cat")
+
+    def test_motion_rejects_invalid_values_atomically(self):
+        appearance = self.app.appearance
+        before = appearance.snapshot()
+        for key, value in [("enabled", 1), ("interval_seconds", "8"), ("interval_seconds", 0),
+                           ("tired_after", 4), ("tired_after", True), ("tired_after", 0),
+                           ("spent_after", 1), ("spent_after", 5.1), ("spent_after", 12.5)]:
+            with self.subTest(key=key, value=value), self.assertRaisesRegex(PackError, "^motion$"):
+                appearance.select({"pet": "cat", "motion": {key: value},
+                                   "expected_motion": {key: before["motion"][key]}})
+        self.assertEqual(appearance.snapshot(), before)
+
+    def test_stage_recomputes_on_cached_day_without_changing_work_or_demo(self):
+        now = datetime(2026, 1, 21, 19, tzinfo=timezone.utc).timestamp()
+        self.app.store.save_settings({"timezone": "UTC", "theoretical_daily_hours": 7.5})
+        self.app.store.save_manual_entries([{"date": "2026-01-21", "kind": "intervals",
+                                             "intervals": [{"start": "08:00", "end": "17:00"}]}], now=now)
+        before = self.app.store.export_snapshot()
+        with patch("backend.application.time.time", return_value=now):
+            demo = self.app.dashboard("month", demo=True)["summary"]
+            summary = self.app.dashboard("month")["summary"]
+            self.assertEqual(summary["pet_stage"], "ready")
+            for patch_values, stage in [({"tired_after": 1.5}, "tired"),
+                                        ({"tired_after": 1, "spent_after": 1.5}, "spent"),
+                                        ({"enabled": False}, None)]:
+                old = self.app.appearance.motion()
+                self.app.appearance.select({"motion": patch_values, "expected_motion": {k: old[k] for k in patch_values}})
+                self.assertEqual(self.app.dashboard("month")["summary"], {**summary, "pet_stage": stage})
+            self.assertEqual(self.app.dashboard("month", demo=True)["summary"], demo)
+        self.assertEqual(self.app.store.export_snapshot(), before)
 
     def test_repacked_zip_reuses_legacy_install_even_at_limit(self):
         manifest = {"version": 1, "name": "Repacked", "pet": {"idle": "idle.png"}}
@@ -190,7 +244,7 @@ class AppearanceTests(unittest.TestCase):
         status, _, dashboard = request("GET", "/api/dashboard?period=today")
         self.assertEqual(status, 200)
         service = json.loads(dashboard)["service"]
-        self.assertEqual(service, {"version": (ASSET_DIR.parents[1] / "VERSION").read_text().strip(), "revision": 1})
+        self.assertEqual(service, {"version": (ASSET_DIR.parents[1] / "VERSION").read_text().strip(), "revision": 2})
         pets = self.app.appearance.snapshot(catalog=True)["pets"]
         for ident in ["donkey", *BUILTIN_PACKS]:
             for stage in ("ready", "tired", "spent"):

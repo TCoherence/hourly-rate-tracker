@@ -6,7 +6,8 @@
 
 ### 简体中文
 
-- 六只桌宠会跟着今天的实际工时变换动作。达到设置中的每日标准工时就准备收工，超过 2 小时显示低电量，超过 4 小时累趴。可在「外观」预览。
+- 「工作历史」按日期保留最近 20 次手动修改。可以对比修改前后、恢复旧记录和清空当天的修改记录。JSON 和 SQLite 备份会包含这些记录及旧备注。
+- 六只桌宠会跟着今天的实际工时变换动作。达到每日标准工时就准备收工，默认超出标准 2 小时显示低电量、超出 4 小时累趴。可在「外观」分别调整两个门槛、关闭工时动作或更改动作轮换间隔。
 - 演示预览使用独立数据。切换时立即隐藏本机内容，演示中的显示开关只影响示例。新版遇到不兼容的后台会提示切换，普通启动仍复用正在运行的服务。
 - 工作历史保存和撤销会检查其他窗口的修改。夏令时切换日按实际经过的时间显示时长，拒绝有歧义或不存在的时间端点。旧记录可保留并撤销。
 - 每日 CSV 包含整月手动暂停的日期。重新导入相同主题不会多占名额，「外观」可移除未使用的导入包。
@@ -19,7 +20,8 @@
 
 ### English
 
-- All six pets pack their bags at your daily target, run low on battery two hours later and slump over after four extra hours. Preview these poses in Appearance.
+- Work History keeps the last 20 manual changes per date. Compare before and after, restore an earlier entry, or clear the day's edit history. JSON and SQLite backups include previous edits and notes.
+- All six pets pack their bags at your daily target. By default they run low on battery two hours past the target and slump over four hours past it. In Appearance you can adjust both thresholds, turn off milestones, or change how often actions rotate.
 - Demo mode uses independent data, hides the live dashboard during transitions and keeps its visibility switches local to the demo. The app warns about incompatible services and reuses the running service until you choose to switch.
 - Work History checks for edits in other windows before saving or undoing. On clock-change days it shows elapsed time and rejects ambiguous or nonexistent endpoints. Legacy records remain available to undo.
 - Daily CSV exports include entire months spent on manual pause. Reimporting identical artwork and settings reuses the existing theme. Remove unused packs in Appearance.

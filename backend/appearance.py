@@ -23,6 +23,7 @@ MAX_ZIP_BYTES = 12 * 1024 * 1024
 MAX_IMAGE_BYTES = 3 * 1024 * 1024
 MAX_PACKS = 32
 MODES = ("system", "light", "dark")
+DEFAULT_MOTION = {"enabled": True, "tired_after": 2, "spent_after": 4, "interval_seconds": 8}
 DONKEY_STAGES = {key: f"{key}.gif" for key in ("ready", "tired", "spent")}
 POSES = ("idle", "work", "rest", "sleep", "pack", "docked", *DONKEY_STAGES)
 VARIANT_POSES = {"work", "rest"}
@@ -284,6 +285,18 @@ def example_zip():
     return output.getvalue()
 
 
+def _motion(value):
+    if not isinstance(value, dict) or value.keys() != DEFAULT_MOTION.keys():
+        raise PackError("motion")
+    if (type(value["enabled"]) is not bool or type(value["interval_seconds"]) is not int
+            or value["interval_seconds"] not in (4, 8, 16, 32)
+            or any(type(hours) not in (int, float) or not 0.5 <= hours <= 12 or hours % 0.5
+                   for hours in (value["tired_after"], value["spent_after"]))
+            or value["tired_after"] >= value["spent_after"]):
+        raise PackError("motion")
+    return dict(value)
+
+
 class Appearance:
     def __init__(self, directory):
         self.directory = Path(directory)
@@ -313,12 +326,20 @@ class Appearance:
             saved = {}
         if not isinstance(saved, dict):
             saved = {}
+        try:
+            self._motion = _motion(saved.get("motion", DEFAULT_MOTION))
+        except PackError:
+            self._motion = DEFAULT_MOTION.copy()
         palettes, pets = self._options()
         self.selection = {
             "palette": saved.get("palette") if isinstance(saved.get("palette"), str) and saved["palette"] in palettes else "original",
             "pet": saved.get("pet") if isinstance(saved.get("pet"), str) and saved["pet"] in pets else "donkey",
             "mode": saved.get("mode") if saved.get("mode") in MODES else None,
         }
+
+    def motion(self):
+        with self.lock:
+            return self._motion.copy()
 
     def _private_root(self):
         try:
@@ -358,6 +379,7 @@ class Appearance:
             palettes, pets = self._options()
             selection = self.selection.copy()
             result = {"epoch": self.epoch, "revision": self.revision, "selection": selection,
+                      "motion": self.motion(),
                       "palette": palettes[selection["palette"]], "pet": pets[selection["pet"]]}
             if catalog:
                 result.update(palettes=palettes, pets=pets, imported_packs=list(self.packs))
@@ -367,16 +389,26 @@ class Appearance:
         with self.lock:
             palettes, pets = self._options()
             options = {"palette": palettes, "pet": pets, "mode": MODES, "initialize_mode": MODES}
-            if (not patch or set(patch) - options.keys()
-                    or any(not isinstance(value, str) or value not in options[key] for key, value in patch.items())):
-                raise PackError("selection")
             changes = dict(patch)
+            motion = self._motion
+            if "motion" in changes:
+                updates = changes.pop("motion")
+                expected = changes.pop("expected_motion", None)
+                if not isinstance(updates, dict) or not updates or updates.keys() - DEFAULT_MOTION.keys():
+                    raise PackError("motion")
+                if expected != {key: motion[key] for key in updates}:
+                    raise PackError("stale")
+                motion = _motion(motion | updates)
+            if (not patch or set(changes) - options.keys()
+                    or any(not isinstance(value, str) or value not in options[key] for key, value in changes.items())):
+                raise PackError("selection")
             initial_mode = changes.pop("initialize_mode", None)
             if initial_mode and self.selection["mode"] is None:
                 changes.setdefault("mode", initial_mode)
             after = self.selection | changes
-            if after != self.selection:
-                write_private_json(self.path, after)
+            if after != self.selection or motion != self._motion:
+                write_private_json(self.path, after | {"motion": motion})
+                self._motion = motion
                 self.selection = after
                 self.revision += 1
             return self.snapshot(catalog=True)

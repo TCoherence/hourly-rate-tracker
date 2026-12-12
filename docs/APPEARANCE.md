@@ -8,6 +8,16 @@ Open **Appearance** in the web dashboard or Mac menu bar. Choose a matching pale
 
 Repacking the same configuration and images opens the existing pack for preview without using another slot. You can store up to 32 imported packs. Expand **Manage imported packs** to preview or remove one. If its palette or pet is in use, switch to another option and choose **Apply** first. Keep the original ZIP in case you want to import it again.
 
+## 工时动作与轮换速度 / Workday poses and rotation
+
+在「外观」展开「工时动作与轮换速度」。桌宠在达到每日标准工时时准备收工，低电量和累趴默认分别在标准工时后 2 和 4 小时出现。两个时间都可按半小时调整，范围为 0.5 到 12 小时，累趴须晚于低电量。只看今天实际记录的工时，带薪假折算不计入。关闭工时动作后，普通工作和休息动作仍会轮换。
+
+轮换间隔可选 4、8、16 或 32 秒。点「预览轮换」试看，点「应用外观」同步到 Web 和 Mac 浮窗。这个间隔只影响动作切换，GIF 自身的速度不变。「减少动态效果」优先。偏好保存在本机的 `appearance.json`，换主题或导入 ZIP 都不会改写偏好。在线演示不显示本机偏好，离线预览只在本页临时生效。
+
+Open **Appearance → Workday poses and rotation**. Your pet packs up at your daily target. Low battery and Wiped out default to two and four extra hours. Adjust each offset from 0.5 to 12 hours in half-hour steps, keeping Wiped out later than Low battery. Only today's recorded work counts. Paid holiday credits have no effect. Turn off workday reactions to keep just the regular rotation.
+
+Choose a 4, 8, 16 or 32 second interval. Select **Preview rotation** to try it, then **Apply** to share the setting across Web and Mac. The interval changes how often poses switch. GIFs keep their original playback speed. Reduce Motion takes precedence. Preferences live in the local `appearance.json` and survive theme changes and ZIP imports. Demo mode hides local preferences. Offline previews keep changes only for the current page.
+
 ## 做第一个主题包 / Make your first pack
 
 从「外观」下载「示例 ZIP」，或从[仓库里的办公室猫示例](../static/appearance/cat)开始。示例包含完整的 `theme.json`、海盐玻璃的浅色和深色配色，以及九种动作的素材。如果想从源码生成同一份示例包，在仓库根目录运行下面的命令。
@@ -42,15 +52,15 @@ This minimal pet uses one still image. A pack can also provide only a `palette`.
 ```
 
 - `idle` 必须是 PNG。其他动作可省略并回退到待机图。`work`、`rest`、`sleep` 和 `pack` 支持 PNG 或 GIF，`docked` 使用 PNG。「减少动态效果」会用待机图代替 GIF。
-- 在 `pet` 里可选填 `ready`、`tired`、`spent`（PNG 或 GIF）。计时中，今天实际记录的工时达到每日标准、标准加 2 小时、标准加 4 小时时，分别与普通工作动作交替播放。缺少对应图片时继续普通工作动作。开启「减少动态效果」会停止轮换。
-- 可以在 `theme.json` 顶层加 `"variants": {"work": ["notes.gif", "window.gif"], "rest": ["stretch.gif"]}`。对应的 `pet.work` 或 `pet.rest` 是首个动作，两种状态各可加 1–3 个不同素材。Web 和 Mac 每 8 秒轮换一次，点预览里的「下个动作」可以马上查看。
+- 在 `pet` 里可选填 `ready`、`tired`、`spent`（PNG 或 GIF），分别对应准备收工、电量不足和累趴。计时中达到用户设置的阈值后，对应动作与普通工作动作交替播放。缺少对应图片时继续普通工作动作。
+- 可以在 `theme.json` 顶层加 `"variants": {"work": ["notes.gif", "window.gif"], "rest": ["stretch.gif"]}`。对应的 `pet.work` 或 `pet.rest` 是首个动作，两种状态各可加 1–3 个不同素材。Web 和 Mac 默认每 8 秒轮换一次，点预览里的「下个动作」可以马上查看。
 - 素材用透明背景，同一桌宠的常规动作使用相同画布和主体位置。靠边图可以裁成小头像。ZIP 和解压后内容各最多 12 MiB，单张图最多 3 MiB，每边最多 1024 像素。GIF 最多 120 帧，画布面积乘帧数最多 16,777,216。
 - `palette` 下分别定义 `light`、`dark`，每组填写 `background`、`surface`、`text`、`accent`、`hours`、`rate` 和 5 个 `heatmap` 色阶。颜色用 `#RRGGBB`。文字和强调色需要与背景及卡片达到 4.5:1，对工时和时薪曲线要求 3:1。
 - `theme.json` 与素材放在同一层。可以带上 `LICENSE`、`LICENSE.txt` 或 `README.md`。分享前确认你有权分发相应素材。
 
 - `idle` is a required PNG. Omitted actions use the idle artwork. `work`, `rest`, `sleep`, and `pack` take PNG or GIF. `docked` takes PNG. Reduce Motion substitutes the idle image for GIFs.
-- Optional `pet.ready`, `pet.tired` and `pet.spent` images (PNG or GIF) alternate with work actions while tracking. They trigger at today's recorded hours reaching the daily target, two hours over, and four hours over. Missing stages leave the work cycle intact. Reduce Motion disables rotation.
-- Add a top-level `"variants": {"work": ["notes.gif", "window.gif"], "rest": ["stretch.gif"]}` to rotate artwork. Each state starts with its existing `pet.work` or `pet.rest` image and accepts one to three distinct alternatives. Web and Mac rotate every eight seconds. Select **Next action** to try each one in the preview.
+- Optional `pet.ready`, `pet.tired` and `pet.spent` images (PNG or GIF) alternate with work actions while tracking. Each takes effect when the user reaches the corresponding threshold. Missing stages leave the work cycle intact.
+- Add a top-level `"variants": {"work": ["notes.gif", "window.gif"], "rest": ["stretch.gif"]}` to rotate artwork. Each state starts with its existing `pet.work` or `pet.rest` image and accepts one to three distinct alternatives. Web and Mac rotate every eight seconds by default. Select **Next action** to try each one in the preview.
 - Use transparent backgrounds and align the character consistently across actions. Docked art can be a small cropped portrait. The ZIP and unpacked contents are each limited to 12 MiB. Each image can be up to 3 MiB and 1024 pixels on either side. GIFs support up to 120 frames and 16,777,216 canvas pixels across all frames.
 - A `palette` includes separate `light` and `dark` color sets with `background`, `surface`, `text`, `accent`, `hours`, `rate`, and five `heatmap` colors. Use `#RRGGBB` values. Text and accents need 4.5:1 contrast against the surface and background, and chart lines need 3:1.
 - Place `theme.json` alongside the images. You can include `LICENSE`, `LICENSE.txt`, or `README.md`. Check that you have permission to share the artwork before distributing a pack.

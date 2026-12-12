@@ -85,6 +85,103 @@ class ManualAPITests(unittest.TestCase):
         return [{**entry, "edit_revision": snapshot["edit_revisions"].get(entry["date"], snapshot["empty_edit_revision"])}
                 for entry in entries]
 
+    def test_restore_manual_version_and_clear_are_revision_bound(self):
+        save, restore, clear = "/api/manual-entries", "/api/manual-history/restore", "/api/manual-history/clear"
+        item = backfill()[0]
+        day = item["date"]
+        def show():
+            return self.request("/api/history-day?date=" + day)[1]
+        def target():
+            state = show()
+            return {"date": day, "id": state["manual_history"][0]["id"], "edit_revision": state["edit_revision"]}
+        self.assertEqual(show()["manual_history"], [])
+        for hours in (11, 11, 7):
+            self.assertEqual(self.request(save, {"entries": self.versioned([{**item, "hours": hours}])})[0], 200)
+        first = target()
+        self.assertEqual(len(show()["manual_history"]), 2)
+        for route in (restore, clear):
+            self.assertEqual(self.request(route, first, authenticated=False)[0], 403)
+            self.assertEqual(self.request(route, first, csrf=False)[0], 403)
+        for body in [{**first, "id": "f"*32}, {**first, "entry": item}, {**first, "date": "2037-11-04"}]:
+            self.assertEqual(self.request(restore, body)[0], 400)
+        self.assertEqual(self.request(restore, first)[0], 200)
+        self.assertEqual(show()["manual_entry"]["hours"], 11)
+        self.assertEqual(show()["manual_history"][0]["action"], "restore")
+        self.assertEqual(self.request(restore, target())[0], 200)
+        self.assertEqual(show()["manual_entry"]["hours"], 7)
+        # The original edit is stale even after a round trip to 7 hours.
+        self.assertEqual(self.request(restore, first)[0], 400)
+        self.assertEqual(self.request(clear, {"date": day, "edit_revision": first["edit_revision"]})[0], 400)
+        self.assertEqual(self.request(clear, {"date": day, "edit_revision": target()["edit_revision"]})[0], 200)
+        self.assertEqual(show()["manual_history"], [])
+        self.assertEqual(show()["manual_entry"]["hours"], 7)
+        self.assertEqual(self.app.store.published_samples(), self.original)
+        self.assertEqual(self.app.store.sync_status(), self.original_sync)
+
+    def test_version_restores_the_paired_undo_and_limits_changes_per_day(self):
+        store, day = self.app.store, "2037-11-05"
+        for i in range(22):
+            store.save_manual_entries([{**backfill()[0], "hours": i}])
+        self.assertEqual(len(store.manual_history(day)), 20)
+        self.assertEqual(store.manual_history(day)[0]["entry"]["hours"], 1)
+        store.save_manual_entries([{"date": day, "kind": "intervals_override",
+                                    "intervals": [{"start": "09:00", "end": "17:00"}]}])
+        store.delete_manual_entry(day)
+        self.assertEqual(store.manual_entries()[0]["hours"], 21)
+        self.app.change_manual_history({"date": day, "id": store.manual_history(day)[-1]["id"],
+                                        "edit_revision": store.manual_revision(day)})
+        self.assertEqual(store.manual_entries()[0]["kind"], "intervals_override")
+        store.delete_manual_entry(day)
+        self.assertEqual(store.manual_entries()[0]["hours"], 21)
+        store.delete_manual_entry(day)
+        self.assertEqual(store.manual_entries(), [])
+        self.assertEqual(store.manual_snapshot()["edit_revisions"][day], store.manual_revision(day))
+        self.app.change_manual_history({"date": day, "id": store.manual_history(day)[-1]["id"],
+                                        "edit_revision": store.manual_revision(day)})
+        self.assertEqual(store.manual_entries()[0]["hours"], 21)
+
+    def test_restore_today_preserves_active_runs_and_rolls_back_on_conflict(self):
+        store = self.app.store
+        item = backfill()[-1]
+        day = item["date"]
+        store.save_manual_entries([item])
+        body = {"date": day, "id": store.manual_history(day)[-1]["id"], "edit_revision": store.manual_revision(day)}
+        before = store.export_snapshot()
+        with patch.object(self.app.collector, "active_tracking", return_value={"start": "test"}):
+            self.assertEqual(self.request("/api/manual-history/restore", body)[0], 400)
+        self.assertEqual(before, store.export_snapshot())
+        store.save_settings({"timezone": "UTC"})
+        body["edit_revision"] = store.manual_revision(day)
+        self.assertEqual(self.request("/api/manual-history/restore", body)[0], 400)
+        self.assertEqual(before["manual_entries"], store.manual_entries())
+
+    def test_history_cannot_replay_a_gap_over_new_samples(self):
+        store, day = self.app.store, "2037-11-05"
+        def latest():
+            return {"date": day, "edit_revision": store.manual_revision(day), "id": store.manual_history(day)[-1]["id"]}
+        detail = self.app.history_day(day)
+        result = self.app.resolve_unknown({"date": day, "start": "10:00", "end": "10:30", "state": "work",
+                                           "revision": detail["unknown_revision"]})
+        self.app.resolve_unknown({"date": day, "id": result["unknown_corrections"][0]["id"],
+                                  "revision": result["unknown_revision"]}, delete=True)
+        self.app.change_manual_history(latest())
+        self.assertEqual(self.app.history_day(day)["unknown_corrections"], result["unknown_corrections"])
+        self.app.change_manual_history(latest())
+        # Consecutive observations must be within the collector's 45s gap
+        # limit, otherwise the raw timeline is legitimately still unknown.
+        start = datetime(2037, 11, 5, 10, tzinfo=ZONE).timestamp()
+        for second in (0, 15, 30):
+            store.record(start + second, "connected")
+        with self.assertRaisesRegex(ValueError, "未知时段已变化"):
+            self.app.change_manual_history(latest())
+        store.sync()
+        self.assertTrue(any(part["state"] == "connected"
+                            for part in self.app.history_day(day)["segments"]))
+        before = store.export_snapshot()
+        with self.assertRaisesRegex(ValueError, "未知时段已变化"):
+            self.app.change_manual_history(latest())
+        self.assertEqual(store.export_snapshot(), before)
+
     def test_example_backfill_is_64_hours_without_overlapping_vpn_double_count(self):
         before = self.request("/api/dashboard?period=month")[1]
         self.assertEqual(before["summary"]["work_hours"], 0.5)
