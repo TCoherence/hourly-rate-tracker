@@ -4,6 +4,8 @@
 
 ## 未发布 / Unreleased
 
+## 0.3.0 · 桌宠主题与修改记录 / Pet themes and edit history · 2026-12-11
+
 ### 简体中文
 
 - 「工作历史」按日期保留最近 20 次手动修改。可以对比修改前后、恢复旧记录和清空当天的修改记录。JSON 和 SQLite 备份会包含这些记录及旧备注。
@@ -17,6 +19,7 @@
 - 「外观」提供可下载的示例 ZIP。仓库里的办公室猫素材和双语指南可以直接用来做新主题。
 - Mac 浮窗比较实际时薪和理论时薪、今日实际工时和设置中的每日标准工时。两项差值各自跟随对应的显示开关。
 - 后端按接口、采集、计算和存储整理到 `backend/`，现有启动入口可继续使用。
+- GitHub Actions 在推送到 `main` 和向 `main` 提交 PR 时自动检查浏览器界面、Mac 构建、浮窗和本机服务通信。
 
 ### English
 
@@ -31,6 +34,7 @@
 - Appearance offers a downloadable example ZIP. The repository includes the Office Cat assets and a bilingual guide for building your own theme.
 - The Mac widget compares effective pay with the theoretical rate and today's hours with the configured standard daily hours. Each percentage follows its own visibility setting.
 - Backend code now lives under `backend/`, with dedicated modules for HTTP, collection, calculations, and storage. Existing launch commands still work.
+- GitHub Actions checks the browser dashboard, Mac build, floating pet, and local service bridge on pushes and pull requests to `main`.
 
 ## 0.2.1 · 本机预览 / Local preview
 

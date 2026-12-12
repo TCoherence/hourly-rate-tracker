@@ -5,10 +5,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
+const version = fs.readFileSync(path.join(__dirname, "../VERSION"), "utf8").trim();
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const response = value => ({ ok: true, json: async () => value });
 const snapshot = mode => ({
-  service: { version: "0.2.1", revision: 2 },
+  service: { version, revision: 2 },
   mode, summary: { actual_rate: mode === "live" ? 666 : 123, work_hours: 7 },
   settings: { tracking_enabled: true, currency: "USD", timezone: "UTC" },
   collector: { state: "connected", message: "private VPN" }, privacy: { storage_path: "private path" }
@@ -40,7 +41,7 @@ function page({ hidden = false } = {}) {
     querySelectorAll: key => key === "[data-mode]" ? [get("live"), get("demo")] : []
   };
   const window = {
-    hourlyClientVersion: "0.2.1",
+    hourlyClientVersion: version,
     ...node(), location: { search: "", hash: "" }, dispatchEvent() {},
     hourlyPrivacy: {
       isHidden: () => hidden, isNumbersHidden: () => hidden, isTimeHidden: () => hidden,
@@ -64,10 +65,9 @@ function page({ hidden = false } = {}) {
 }
 
 test("an incompatible service is flagged even when the release number has not changed", async () => {
-  for (const [service, hidden] of [[undefined, false], [{ version: "0.2.1", revision: 1 }, false],
-    [{ version: "0.2.0", revision: 2 }, false], [{ version: "0.2.1", revision: 2 }, true]]) {
-    const { get, window, requests } = page();
-    window.hourlyClientVersion = "0.2.1";
+  for (const [service, hidden] of [[undefined, false], [{ version, revision: 1 }, false],
+    [{ version: "0.2.0", revision: 2 }, false], [{ version, revision: 2 }, true]]) {
+    const { get, requests } = page();
     requests[0].resolve(response({ ...snapshot("live"), service }));
     await flush();
     assert.equal(get("service-notice").hidden, hidden);
